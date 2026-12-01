@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button, ErrorBox, Footnote, GlassCard, Panel, Pill, YearSelect } from '../../components/ui'
 import { policyApi } from '../../lib/api'
 import { PageHeader } from '../../components/PageHeader'

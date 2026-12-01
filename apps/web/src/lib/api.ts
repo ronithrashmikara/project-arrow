@@ -200,6 +200,7 @@ export const policyApi = {
       scope2_reduction_pct: scope2,
       scope3_reduction_pct: scope3,
     }),
+  exportJson: (year?: string) => get<DistrictHeatStat[]>('/policy/district-stats', { year }),
   exportUrl: (year?: string) =>
     `${BASE}/policy/export.csv${year ? `?year=${encodeURIComponent(year)}` : ''}`,
 }

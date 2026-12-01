@@ -15,9 +15,7 @@ export default function ExportPage() {
     setLoading(true)
     setError(null)
     try {
-      const response = await fetch(`/api/policy/district-stats${year ? `?year=${encodeURIComponent(year)}` : ''}`)
-      if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
-      const data = await response.json()
+      const data = await policyApi.exportJson(year || undefined)
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
@@ -32,8 +30,7 @@ export default function ExportPage() {
     }
   }
 
-  const shownError = error ?? yearsError
-  if (shownError) return <ErrorBox message={shownError} />
+  if (yearsError) return <ErrorBox message={yearsError} />
   return (
     <div className="space-y-6">
       <PageHeader

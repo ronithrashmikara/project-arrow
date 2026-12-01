@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, ErrorBox, Footnote, GlassCard, KpiCard, Panel, Pill, Spinner, YearSelect } from '../../components/ui'
+import { ErrorBox, Footnote, GlassCard, KpiCard, Panel, Spinner, YearSelect } from '../../components/ui'
 import {
   policyApi,
   type CategoryStat,

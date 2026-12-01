@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ErrorBox, Footnote, Panel, Pill, Spinner, YearSelect } from '../../components/ui'
+import { ErrorBox, Footnote, Panel, Spinner, YearSelect } from '../../components/ui'
 import { policyApi, type LeaderboardEntry } from '../../lib/api'
 import { PageHeader } from '../../components/PageHeader'
 import { useReportingYears } from '../../hooks/useReportingYears'

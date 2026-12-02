@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { ErrorBox, Footnote, KpiCard, Panel, Spinner, YearSelect } from '../../components/ui'
+import { EmptyState, ErrorBox, Footnote, KpiCard, Panel, Spinner, YearSelect } from '../../components/ui'
 import { policyApi, type PathwayResult } from '../../lib/api'
 import type { Scenario } from '../../lib/repositories/scenarioRepository'
 import { PageHeader } from '../../components/PageHeader'
@@ -19,12 +19,21 @@ export default function PathwayPage() {
   // --- Saved Scenarios State ---
   const {
     scenarios: savedScenarios,
+    loading: scenariosLoading,
+    error: scenariosError,
+    refresh: refreshScenarios,
     create: createScenario,
+    update: updateScenario,
     remove: removeScenario,
   } = useScenarios()
   const [scenarioName, setScenarioName] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingName, setEditingName] = useState('')
+  const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -61,6 +70,7 @@ export default function PathwayPage() {
     }
     setIsSaving(true)
     setSaveError(null)
+    setActionError(null)
     try {
       await createScenario({
         name: scenarioName,
@@ -84,9 +94,52 @@ export default function PathwayPage() {
     setScope3(scenario.scope3)
   }
 
+  const handleStartEdit = (scenario: Scenario) => {
+    setEditingId(scenario.id)
+    setEditingName(scenario.name)
+    setActionError(null)
+  }
+
+  const handleCancelEdit = () => {
+    setEditingId(null)
+    setEditingName('')
+    setActionError(null)
+  }
+
+  const handleUpdateScenario = async (id: string) => {
+    if (!editingName.trim()) {
+      setActionError('Please enter a name for the scenario.')
+      return
+    }
+
+    setUpdatingId(id)
+    setActionError(null)
+    try {
+      await updateScenario(id, { name: editingName.trim() })
+      setEditingId(null)
+      setEditingName('')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update scenario')
+    } finally {
+      setUpdatingId(null)
+    }
+  }
+
   const handleDeleteScenario = async (id: string) => {
-    if (confirm('Are you sure you want to delete this scenario?')) {
+    if (!confirm('Are you sure you want to delete this scenario?')) return
+
+    setDeletingId(id)
+    setActionError(null)
+    try {
       await removeScenario(id)
+      if (editingId === id) {
+        setEditingId(null)
+        setEditingName('')
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete scenario')
+    } finally {
+      setDeletingId(null)
     }
   }
 const shownError = error ?? yearsError
@@ -109,60 +162,150 @@ const shownError = error ?? yearsError
             <Slider id="scope2" label="Scope 2 reduction (grid electricity)" value={scope2} onChange={setScope2} />
             <Slider id="scope3" label="Scope 3 reduction (food, waste, laundry)" value={scope3} onChange={setScope3} />
             
-            {/* --- NEW UI BLOCK STARTS HERE --- */}
             <div className="pt-4 border-t border-forest-shadow space-y-3">
               <h3 className="text-sm font-medium text-paper">Saved Scenarios</h3>
-              
-              <div className="flex gap-2 items-center">
-                <input
-                  type="text"
-                  placeholder="Scenario name..."
-                  value={scenarioName}
-                  onChange={(e) => setScenarioName(e.target.value)}
-                  className="border border-atmospheric-teal bg-forest-shadow/60 rounded px-2 py-1 flex-1 text-sm text-paper placeholder:text-soft-sea-glass"
-                />
-                <button
-                  onClick={handleSaveScenario}
-                  disabled={isSaving}
-                  className="bg-electric-emerald/20 text-electric-emerald border border-electric-emerald/50 px-3 py-1 rounded text-xs font-medium hover:bg-electric-emerald/30 disabled:opacity-50"
-                >
-                  {isSaving ? 'Saving...' : 'Save'}
-                </button>
-              </div>
-              {saveError && <p className="text-red-400 text-xs">{saveError}</p>}
 
-              {savedScenarios.length > 0 ? (
+              <div className="space-y-1">
+                <label htmlFor="scenario-name" className="sr-only">
+                  Scenario name
+                </label>
+                <div className="flex gap-2 items-center">
+                  <input
+                    id="scenario-name"
+                    type="text"
+                    placeholder="Scenario name..."
+                    value={scenarioName}
+                    onChange={(e) => setScenarioName(e.target.value)}
+                    className="border border-atmospheric-teal bg-forest-shadow/60 rounded px-2 py-1 flex-1 text-sm text-paper placeholder:text-soft-sea-glass"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveScenario}
+                    disabled={isSaving}
+                    className="bg-electric-emerald/20 text-electric-emerald border border-electric-emerald/50 px-3 py-1 rounded text-xs font-medium hover:bg-electric-emerald/30 disabled:opacity-50"
+                  >
+                    {isSaving ? 'Saving...' : 'Save'}
+                  </button>
+                </div>
+              </div>
+              {saveError ? (
+                <p role="alert" className="text-xs text-warm-copper">
+                  {saveError}
+                </p>
+              ) : null}
+
+              {scenariosLoading ? (
+                <p role="status" className="text-xs text-soft-sea-glass">
+                  Loading saved scenarios…
+                </p>
+              ) : scenariosError ? (
+                <div
+                  role="alert"
+                  className="rounded border border-warm-copper/60 bg-warm-copper/10 px-3 py-2 text-xs text-warm-copper"
+                >
+                  <p>Could not load saved scenarios. {scenariosError}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionError(null)
+                      void refreshScenarios()
+                    }}
+                    className="mt-1 font-medium underline"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : savedScenarios.length === 0 ? (
+                <EmptyState message="No saved scenarios yet." />
+              ) : (
                 <ul className="space-y-2 max-h-40 overflow-y-auto pr-1">
                   {savedScenarios.map((s) => (
-                    <li key={s.id} className="flex justify-between items-center bg-forest-shadow/40 p-2 rounded border border-forest-shadow/60">
-                      <div className="overflow-hidden">
-                        <span className="font-medium text-paper text-xs truncate block">{s.name}</span>
-                        <span className="text-[10px] text-misty-blue-teal">
-                          S1:{s.scope1}% S2:{s.scope2}% S3:{s.scope3}%
-                        </span>
-                      </div>
-                      <div className="flex gap-2 ml-2">
-                        <button
-                          onClick={() => handleLoadScenario(s)}
-                          className="text-luminous-mint text-[10px] hover:underline"
+                    <li
+                      key={s.id}
+                      className="flex justify-between items-center gap-2 bg-forest-shadow/40 p-2 rounded border border-forest-shadow/60"
+                    >
+                      {editingId === s.id ? (
+                        <form
+                          className="flex w-full flex-col gap-2"
+                          onSubmit={(event) => {
+                            event.preventDefault()
+                            void handleUpdateScenario(s.id)
+                          }}
                         >
-                          Load
-                        </button>
-                        <button
-                          onClick={() => handleDeleteScenario(s.id)}
-                          className="text-sunset-gold text-[10px] hover:underline"
-                        >
-                          Delete
-                        </button>
-                      </div>
+                          <label htmlFor={`scenario-name-${s.id}`} className="sr-only">
+                            Scenario name
+                          </label>
+                          <input
+                            id={`scenario-name-${s.id}`}
+                            type="text"
+                            value={editingName}
+                            onChange={(event) => setEditingName(event.target.value)}
+                            className="w-full rounded border border-atmospheric-teal bg-forest-shadow/60 px-2 py-1 text-sm text-paper"
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="submit"
+                              disabled={updatingId === s.id}
+                              className="rounded border border-electric-emerald/50 bg-electric-emerald/20 px-2 py-1 text-[10px] font-medium text-electric-emerald hover:bg-electric-emerald/30 disabled:opacity-50"
+                            >
+                              {updatingId === s.id ? 'Saving…' : 'Save'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleCancelEdit}
+                              className="rounded border border-forest-shadow px-2 py-1 text-[10px] text-soft-sea-glass hover:text-paper"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <div className="min-w-0 overflow-hidden">
+                            <span className="block truncate text-xs font-medium text-paper">
+                              {s.name}
+                            </span>
+                            <span className="text-[10px] text-misty-blue-teal">
+                              {s.year} · S1:{s.scope1}% S2:{s.scope2}% S3:{s.scope3}%
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleLoadScenario(s)}
+                              className="text-[10px] text-luminous-mint hover:underline"
+                            >
+                              Load
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStartEdit(s)}
+                              className="text-[10px] text-soft-sea-glass hover:text-paper hover:underline"
+                            >
+                              Rename
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteScenario(s.id)}
+                              disabled={deletingId === s.id}
+                              className="text-[10px] text-sunset-gold hover:underline disabled:opacity-50"
+                            >
+                              {deletingId === s.id ? 'Deleting…' : 'Delete'}
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </li>
                   ))}
                 </ul>
-              ) : (
-                <p className="text-soft-sea-glass text-xs italic">No saved scenarios yet.</p>
               )}
+
+              {actionError ? (
+                <p role="alert" className="text-xs text-warm-copper">
+                  {actionError}
+                </p>
+              ) : null}
             </div>
-            {/* --- NEW UI BLOCK ENDS HERE --- */}
 
             <p className="rounded-[10px] border border-forest-shadow bg-forest-shadow/40 px-3 py-2 text-[11px] text-misty-blue-teal">
               The scenario applies the same percentage reduction to every property, so relative

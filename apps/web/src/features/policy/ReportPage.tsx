@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, ErrorBox, Footnote, GlassCard, Panel, Pill, Spinner, YearSelect } from '../../components/ui'
 import { policyApi, type BaselineReport } from '../../lib/api'
+import { downloadBaselineReportPdf } from '../../lib/reportPdf'
 import { useReportingYears } from '../../hooks/useReportingYears'
 import { PageHeader } from '../../components/PageHeader'
 
@@ -10,6 +11,8 @@ export default function ReportPage() {
   const [report, setReport] = useState<BaselineReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [downloadingPdf, setDownloadingPdf] = useState(false)
+  const [pdfError, setPdfError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -31,21 +34,18 @@ export default function ReportPage() {
   }, [year])
 const shownError = error ?? yearsError
 if (shownError) return <ErrorBox message={shownError} />
-  const downloadText = () => {
+  const handleDownloadPdf = async () => {
     if (!report) return
-    const body = report.sections.map((section) => `${section.heading.toUpperCase()}\n${section.body}`).join('\n\n')
-    const blob = new Blob(
-      [
-        `Project Arrow - National baseline report\nReporting year: ${report.year}\n\n${body}\n\nDataset SHA-256: ${report.dataset_hash}\n`,
-      ],
-      { type: 'text/plain;charset=utf-8' },
-    )
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `project-arrow-baseline-${report.year.replace('/', '-')}.txt`
-    link.click()
-    URL.revokeObjectURL(url)
+
+    setDownloadingPdf(true)
+    setPdfError(null)
+    try {
+      await downloadBaselineReportPdf(report)
+    } catch (err) {
+      setPdfError(err instanceof Error ? err.message : 'Failed to create PDF')
+    } finally {
+      setDownloadingPdf(false)
+    }
   }
 
   return (
@@ -56,8 +56,13 @@ if (shownError) return <ErrorBox message={shownError} />
         actions={
           <>
             <YearSelect value={year} years={years} onChange={setYear} />
-            <Button variant="secondary" icon="⭳" onClick={downloadText} disabled={!report}>
-              Download report
+            <Button
+              variant="secondary"
+              icon="⭳"
+              onClick={() => void handleDownloadPdf()}
+              disabled={!report || downloadingPdf}
+            >
+              {downloadingPdf ? 'Preparing PDF…' : 'Download PDF'}
             </Button>
           </>
         }
@@ -65,6 +70,14 @@ if (shownError) return <ErrorBox message={shownError} />
 
       {loading ? <Spinner label="Generating baseline report" /> : null}
       {error ? <ErrorBox message={error} /> : null}
+      {pdfError ? (
+        <p
+          role="alert"
+          className="rounded-[10px] border border-warm-copper/60 bg-warm-copper/10 px-4 py-3 text-sm text-warm-copper"
+        >
+          Could not create PDF. {pdfError}
+        </p>
+      ) : null}
 
       {report ? (
         <>

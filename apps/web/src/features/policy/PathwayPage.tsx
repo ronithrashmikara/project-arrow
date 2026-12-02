@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ErrorBox, Footnote, KpiCard, Panel, Spinner, YearSelect } from '../../components/ui'
 import { policyApi, type PathwayResult } from '../../lib/api'
-import { scenarioRepo, type Scenario } from '../../lib/repositories/scenarioRepository'
+import type { Scenario } from '../../lib/repositories/scenarioRepository'
 import { PageHeader } from '../../components/PageHeader'
 import { useReportingYears } from '../../hooks/useReportingYears'
+import { useScenarios } from '../../hooks/useScenarios'
 
 export default function PathwayPage() {
   const { years, year, setYear, error: yearsError } = useReportingYears()
@@ -16,7 +17,11 @@ export default function PathwayPage() {
   const [error, setError] = useState<string | null>(null)
 
   // --- Saved Scenarios State ---
-  const [savedScenarios, setSavedScenarios] = useState<Scenario[]>([])
+  const {
+    scenarios: savedScenarios,
+    create: createScenario,
+    remove: removeScenario,
+  } = useScenarios()
   const [scenarioName, setScenarioName] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -41,11 +46,6 @@ export default function PathwayPage() {
     }
   }, [year, scope1, scope2, scope3])
 
-  // Load saved scenarios on mount
-  useEffect(() => {
-    scenarioRepo.list().then(setSavedScenarios).catch(console.error)
-  }, [])
-
   const comparison = result
     ? [
         { name: 'Baseline', total: result.baseline_total_kg },
@@ -62,14 +62,13 @@ export default function PathwayPage() {
     setIsSaving(true)
     setSaveError(null)
     try {
-      const newScenario = await scenarioRepo.create({
+      await createScenario({
         name: scenarioName,
         year,
         scope1,
         scope2,
         scope3,
       })
-      setSavedScenarios((prev) => [...prev, newScenario])
       setScenarioName('')
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save scenario')
@@ -87,8 +86,7 @@ export default function PathwayPage() {
 
   const handleDeleteScenario = async (id: string) => {
     if (confirm('Are you sure you want to delete this scenario?')) {
-      await scenarioRepo.remove(id)
-      setSavedScenarios((prev) => prev.filter((s) => s.id !== id))
+      await removeScenario(id)
     }
   }
 const shownError = error ?? yearsError

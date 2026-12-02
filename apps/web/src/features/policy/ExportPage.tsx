@@ -118,7 +118,6 @@ export default function ExportPage() {
               { method: 'GET', path: '/policy/district-stats', note: 'District aggregates (k ≥ 5)' },
               { method: 'GET', path: '/policy/category-stats', note: 'Category box-plot statistics' },
               { method: 'GET', path: '/policy/seasonality', note: 'Peak vs off-season series' },
-              { method: 'GET', path: '/policy/leaderboard', note: 'Pseudonymised ranking' },
               { method: 'GET', path: '/policy/baseline-report', note: 'Baseline brief with hash' },
               { method: 'GET', path: '/policy/export.csv', note: 'Anonymised dataset download' },
             ].map((endpoint) => (

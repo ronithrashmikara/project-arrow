@@ -10,10 +10,16 @@ export interface Scenario {
   createdAt: string;
 }
 
+export type ScenarioInput = Omit<Scenario, 'id' | 'createdAt'>;
+
+export type ScenarioUpdates = Partial<
+  Pick<Scenario, 'name' | 'year' | 'scope1' | 'scope2' | 'scope3'>
+>;
+
 export interface ScenarioRepository {
   list(): Promise<Scenario[]>;
-  create(scenario: Omit<Scenario, 'id' | 'createdAt'>): Promise<Scenario>;
-  update(id: string, updates: Partial<Scenario>): Promise<Scenario>;
+  create(scenario: ScenarioInput): Promise<Scenario>;
+  update(id: string, updates: ScenarioUpdates): Promise<Scenario>;
   remove(id: string): Promise<void>;
 }
 
@@ -26,7 +32,7 @@ class InMemoryScenarioRepository implements ScenarioRepository {
     return [...this.scenarios];
   }
 
-  async create(data: Omit<Scenario, 'id' | 'createdAt'>): Promise<Scenario> {
+  async create(data: ScenarioInput): Promise<Scenario> {
     const newScenario: Scenario = {
       ...data,
       id: String(this.nextId++),
@@ -36,10 +42,10 @@ class InMemoryScenarioRepository implements ScenarioRepository {
     return newScenario;
   }
 
-  async update(id: string, updates: Partial<Scenario>): Promise<Scenario> {
+  async update(id: string, updates: ScenarioUpdates): Promise<Scenario> {
     const index = this.scenarios.findIndex((s) => s.id === id);
     if (index === -1) throw new Error('Scenario not found');
-    
+
     this.scenarios[index] = { ...this.scenarios[index], ...updates };
     return this.scenarios[index];
   }
@@ -49,4 +55,5 @@ class InMemoryScenarioRepository implements ScenarioRepository {
   }
 }
 
-export const scenarioRepo = new InMemoryScenarioRepository();
+export const scenarioRepository: ScenarioRepository =
+  new InMemoryScenarioRepository();

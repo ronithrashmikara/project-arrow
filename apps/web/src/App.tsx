@@ -2,7 +2,6 @@ import { NavLink, Route, Routes } from 'react-router-dom'
 import CategoryPage from './features/policy/CategoryPage'
 import DistrictPage from './features/policy/DistrictPage'
 import ExportPage from './features/policy/ExportPage'
-import LeaderboardPage from './features/policy/LeaderboardPage'
 import OverviewPage from './features/policy/OverviewPage'
 import PathwayPage from './features/policy/PathwayPage'
 import ReportPage from './features/policy/ReportPage'
@@ -11,7 +10,6 @@ const NAV_ITEMS = [
   { to: '/policy', label: 'National overview', end: true },
   { to: '/policy/district', label: 'By district' },
   { to: '/policy/category', label: 'By category' },
-  { to: '/policy/leaderboard', label: 'Leaderboard' },
   { to: '/policy/report', label: 'Baseline report' },
   { to: '/policy/export', label: 'Data export / API' },
   { to: '/policy/pathway', label: '2030 pathway' },
@@ -101,7 +99,6 @@ export default function App() {
             <Route path="/policy" element={<OverviewPage />} />
             <Route path="/policy/district" element={<DistrictPage />} />
             <Route path="/policy/category" element={<CategoryPage />} />
-            <Route path="/policy/leaderboard" element={<LeaderboardPage />} />
             <Route path="/policy/report" element={<ReportPage />} />
             <Route path="/policy/export" element={<ExportPage />} />
             <Route path="/policy/pathway" element={<PathwayPage />} />

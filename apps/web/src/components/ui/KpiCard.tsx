@@ -5,6 +5,7 @@ export function KpiCard({
   value,
   unit,
   delta,
+  deltaLabel,
   deltaColor = 'text-electric-emerald',
   hairline = 'bg-electric-emerald',
   hint,
@@ -13,6 +14,7 @@ export function KpiCard({
   value: string
   unit?: string
   delta?: string
+  deltaLabel?: string
   deltaColor?: string
   hairline?: string
   hint?: string
@@ -25,8 +27,13 @@ export function KpiCard({
         {value}
         {unit ? <span className="ml-1 text-sm font-normal text-soft-sea-glass">{unit}</span> : null}
       </p>
-      {delta ? <p className={`mt-1 text-xs font-medium ${deltaColor}`}>{delta}</p> : null}
-      {hint ? <p className="mt-1 text-[11px] text-misty-blue-teal">{hint}</p> : null}
+      {delta ? (
+        <p className={`mt-1 text-xs font-medium ${deltaColor}`}>
+          {deltaLabel ? <span className="sr-only">{deltaLabel} </span> : null}
+          {delta}
+        </p>
+      ) : null}
+      {hint ? <p className="mt-1 text-[11px] text-soft-sea-glass">{hint}</p> : null}
     </GlassCard>
   )
 }

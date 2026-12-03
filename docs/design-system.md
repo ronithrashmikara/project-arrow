@@ -247,6 +247,25 @@ documented at the end of this section and exported from their feature folder.
   element with the machine-readable value in `dateTime`. The action is always visible text in a
   `Pill`; mint/copper tone is supplementary, so status never relies on colour alone.
 
+### GroupStatsTable
+
+- **File:** `apps/web/src/features/policy/GroupStatsTable.tsx`
+- **Purpose:** Reusable emissions table for one grouping (segment or size band).
+- **Props:** `caption`, `labelHeader`, `rows` (`{ label: string; stat: GroupStat }[]`).
+- **Accessibility:** Uses an `sr-only` caption, `scope="col"` headers and a `scope="row"` label
+  header inside a horizontal scroll wrapper. Suppressed rows show a `LockBadge` and dashes with
+  no numbers. The decorative relative bar is `aria-hidden="true"`, and every value is also
+  visible as text.
+
+### TrendChart
+
+- **File:** `apps/web/src/features/policy/charts/TrendChart.tsx`
+- **Purpose:** Recharts line chart of national kg CO₂e per guest night over time.
+- **Props:** `points` (`TrendPoint[]`), `height?` (default `300`).
+- **Accessibility:** The chart wrapper has `role="img"` and a range-based `aria-label`, and a
+  visually hidden table repeats the published points (period, intensity, guest nights) for screen
+  readers. Suppressed points are skipped, with a visible `Footnote` giving the count.
+
 ## 6. Accessibility rules
 
 - **Touch targets:** interactive controls should be at least **44 × 44 px** (`h-11`). Add
@@ -264,6 +283,7 @@ documented at the end of this section and exported from their feature folder.
   `scope="row"` on header cells.
 - **Charts:** give each chart `role="img"` and an `aria-label`, or provide the same data in a
   table or text summary.
+- Charts: every chart has role=img with an aria-label and a visually hidden data table.
 - **Contrast:** 4.5:1 for normal text, 3:1 for large text and UI boundaries. Do not use Misty
   Blue Teal for small text.
 
@@ -315,9 +335,12 @@ These are findings only; they are listed here, not fixed.
      can produce confusing focus and activation behaviour.
 
 7. **Charts without accessible names**
-   - `apps/web/src/features/policy/charts/SeasonalityChart.tsx` (Recharts) has no `role="img"`,
-     `aria-label` or text alternative for the series.
-   - The Recharts bar chart in `PathwayPage.tsx` is also missing an accessible name/description.
+   - Fixed for `apps/web/src/features/policy/charts/TrendChart.tsx` only, which now has
+     `role="img"`, an `aria-label` and a visually hidden data table.
+   - `apps/web/src/features/policy/charts/SeasonalityChart.tsx` (Recharts) still has no
+     `role="img"`, `aria-label` or text alternative for the series.
+   - The Recharts bar chart in `PathwayPage.tsx` is also still missing an accessible
+     name/description.
    - `BoxPlot` and `HeatMap` do provide `role="img"` and an `aria-label`.
 
 8. **Ambiguous map semantics**

@@ -111,10 +111,12 @@ All components except `PageHeader` are re-exported from
 
 - **File:** `apps/web/src/components/ui/KpiCard.tsx`
 - **Purpose:** Single headline metric with an optional unit, delta and hint.
-- **Props:** `label`, `value`, `unit?`, `delta?`, `deltaColor?`, `hairline?`, `hint?`.
+- **Props:** `label`, `value`, `unit?`, `delta?`, `deltaLabel?`, `deltaColor?`, `hairline?`,
+  `hint?`.
 - **Accessibility:** The decorative top hairline is `aria-hidden="true"`. Label, value and delta
-  are visible text, and numbers use `tabular-nums`. The optional hint uses the low-contrast
-  Misty Blue Teal (see Known gaps).
+  are visible text, and numbers use `tabular-nums`. The optional `deltaLabel` renders as an
+  `sr-only` span before the delta so a page can supply words such as "Increase" or "Decrease".
+  The optional hint uses Soft Sea Glass, which meets normal-text contrast.
 
 ### Button
 
@@ -124,7 +126,22 @@ All components except `PageHeader` are re-exported from
   plus all native `<button>` attributes (`onClick`, `disabled`, `aria-*`, ...).
 - **Accessibility:** Renders a native `<button type="button">`, so keyboard activation and
   `disabled` work without extra code. The optional icon is wrapped in
-  `aria-hidden="true"`. Focus comes from the global `:focus-visible` rule in `index.css`.
+  `aria-hidden="true"`. Disabled buttons use `opacity-50` and `cursor-not-allowed`, and hover
+  colours use `enabled:hover:` so they do not change while disabled. Focus comes from the
+  global `:focus-visible` rule in `index.css`.
+
+### Input
+
+- **File:** `apps/web/src/components/ui/Input.tsx`
+- **Purpose:** Labelled text input with optional hint and error messaging.
+- **Props:** `label` (required string), `id` (required string), `hint?`, `error?`, `className?`,
+  plus all native `<input>` attributes via `InputHTMLAttributes<HTMLInputElement>`.
+- **Accessibility:** Renders a visible `<label htmlFor={id}>` above the input and an `h-11`
+  (44px) control. When present, the hint and error are linked with `aria-describedby`
+  (`<id>-hint` and `<id>-error`). An error also adds `aria-invalid="true"`, a
+  `border-warm-copper` border, and a `role="alert"` message, so colour is not the only signal.
+  Disabled inputs use `opacity-50` and `cursor-not-allowed`. The component does not override
+  the global focus ring.
 
 ### Pill
 
@@ -238,9 +255,11 @@ These are findings only; they are listed here, not fixed.
 4. **Low-contrast small text**
    - `text-misty-blue-teal` is used at 11–12px in several places, but it is only **3.58:1** on
      Deep Forest and **2.97:1** on Forest Shadow, below the 4.5:1 normal-text minimum.
-   - Examples: KPI hints in `KpiCard`, the sidebar note in `App.tsx`, the pathway help box and
-     scenario metadata, the category summary note, the export API note, the report metadata
-     and chart `n =` labels.
+   - Remaining examples: the sidebar note in `App.tsx`, the pathway help box and scenario
+     metadata, the category summary note, the export API note, the report metadata and chart
+     `n =` labels.
+   - The `KpiCard` hint has been changed to Soft Sea Glass, so it is no longer part of this
+     gap.
 
 5. **Weak borders on real controls**
    - `border-mountain-teal` is **2.15:1** on Deep Forest, below the 3:1 UI minimum. It is used

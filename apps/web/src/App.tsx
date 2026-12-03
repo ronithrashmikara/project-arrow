@@ -5,6 +5,7 @@ import ExportPage from './features/policy/ExportPage'
 import OverviewPage from './features/policy/OverviewPage'
 import PathwayPage from './features/policy/PathwayPage'
 import ReportPage from './features/policy/ReportPage'
+import { ConsentLedgerPage } from './features/consent'
 
 const NAV_ITEMS = [
   { to: '/policy', label: 'National overview', end: true },
@@ -13,6 +14,7 @@ const NAV_ITEMS = [
   { to: '/policy/report', label: 'Baseline report' },
   { to: '/policy/export', label: 'Data export / API' },
   { to: '/policy/pathway', label: '2030 pathway' },
+  { to: '/policy/consent-ledger', label: 'Consent ledger' },
 ]
 
 export default function App() {
@@ -102,6 +104,7 @@ export default function App() {
             <Route path="/policy/report" element={<ReportPage />} />
             <Route path="/policy/export" element={<ExportPage />} />
             <Route path="/policy/pathway" element={<PathwayPage />} />
+            <Route path="/policy/consent-ledger" element={<ConsentLedgerPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>

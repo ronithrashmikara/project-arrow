@@ -85,9 +85,10 @@ The app uses a system font stack: `system-ui`, `"Segoe UI"`, `Roboto`, `sans-ser
 
 ## 5. Components
 
-All components except `PageHeader` are re-exported from
+All shared UI primitives except `PageHeader` are re-exported from
 `apps/web/src/components/ui/index.ts`. `PageHeader` lives one level up in
-`apps/web/src/components/PageHeader.tsx`.
+`apps/web/src/components/PageHeader.tsx`. Feature-specific components are
+documented at the end of this section and exported from their feature folder.
 
 ### GlassCard
 
@@ -206,6 +207,21 @@ All components except `PageHeader` are re-exported from
 - **Props:** `title` (ReactNode), `subtitle?`, `actions?`.
 - **Accessibility:** Renders a `<header>` with one `<h1>` for the page title, a `<p>` subtitle
   and a wrapper for actions.
+
+### HotelConsentSettings
+
+- **File:** `apps/web/src/features/consent/HotelConsentSettings.tsx`
+- **Export:** `apps/web/src/features/consent/index.ts`
+- **Purpose:** Owner-facing consent panel for granting or withdrawing data-sharing permissions,
+  with an append-only recent-activity list.
+- **Props:** `repository?` (`ConsentRepository`, defaults to `consentRepo` from
+  `apps/web/src/features/consent/consentRepository.ts`).
+- **Accessibility:** Uses a `Panel` with an `<h2>` title and visible status text in `Pill`s, so
+  state is never conveyed by colour alone. All actions use the shared `Button` (`h-11`, 44px) and
+  are disabled while saving. Withdrawal uses an inline confirmation with visible text and no
+  `window.confirm`. A visually hidden `aria-live="polite"` region announces the result of each
+  change, and the recent activity list uses `<time>` for dates. The component does not override
+  the global focus ring.
 
 ## 6. Accessibility rules
 

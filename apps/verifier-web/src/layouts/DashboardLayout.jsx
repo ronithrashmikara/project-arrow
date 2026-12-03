@@ -4,7 +4,11 @@ import { Leaf } from "lucide-react";
 
 const NAV_ITEMS = [
   { name: "Queue", path: "/verifier/queue" },
+<<<<<<< HEAD
   { name: "Leaderboard rules", path: "/verifier/leaderboard" },
+=======
+  { name: "Leaderboard", path: "/verifier/leaderboard" },
+>>>>>>> feature/r4-verifier
   { name: "Badges", path: "/verifier/badges" },
   { name: "Certification checklist", path: "/verifier/checklist" },
   { name: "History", path: "/verifier/history" },

@@ -3,6 +3,8 @@
  * In development Vite proxies /api -> http://127.0.0.1:8000 (see vite.config.ts).
  */
 
+import type { TrustLevel } from '../components/ui'
+
 const BASE = '/api'
 
 export type Summary = {
@@ -54,6 +56,7 @@ export type Overview = {
   total_co2e_tonnes: number
   median_intensity: number
   grid_share_pct: number
+  trust_level?: TrustLevel
   scope1_kg: number
   scope2_kg: number
   scope3_kg: number

@@ -111,13 +111,14 @@ documented at the end of this section and exported from their feature folder.
 ### KpiCard
 
 - **File:** `apps/web/src/components/ui/KpiCard.tsx`
-- **Purpose:** Single headline metric with an optional unit, delta and hint.
+- **Purpose:** Single headline metric with an optional unit, delta, hint and badge.
 - **Props:** `label`, `value`, `unit?`, `delta?`, `deltaLabel?`, `deltaColor?`, `hairline?`,
-  `hint?`.
+  `hint?`, `badge?`.
 - **Accessibility:** The decorative top hairline is `aria-hidden="true"`. Label, value and delta
   are visible text, and numbers use `tabular-nums`. The optional `deltaLabel` renders as an
   `sr-only` span before the delta so a page can supply words such as "Increase" or "Decrease".
-  The optional hint uses Soft Sea Glass, which meets normal-text contrast.
+  The optional hint uses Soft Sea Glass, which meets normal-text contrast. The optional `badge`
+  renders in a bottom row for a `TrustLabel` or similar status element supplied by the page.
 
 ### Button
 
@@ -151,6 +152,18 @@ documented at the end of this section and exported from their feature folder.
 - **Props:** `children`, `tone?` (`'mint' | 'copper' | 'gold'`, default `'mint'`), `icon?`.
 - **Accessibility:** Renders a `<span>`, so it is not focusable. The icon is `aria-hidden`. Tone
   changes colour but the visible text always carries the meaning.
+
+### TrustLabel
+
+- **File:** `apps/web/src/components/ui/TrustLabel.tsx`
+- **Purpose:** Shows the data-quality level of a figure using the shared `Pill` style.
+- **Props:** `level` (`'verified' | 'evidence_backed' | 'self_declared' | 'estimated'`).
+- **Levels:** `verified` — "Verified" with ✓ (mint); `evidence_backed` — "Evidence-backed" with
+  ◆ (mint); `self_declared` — "Self-declared" with ✎ (gold); `estimated` — "Estimated" with ≈
+  (copper). Wording, icon and tone live in one `TRUST_LABELS` map.
+- **Accessibility:** Visible text plus an `aria-hidden` icon, so meaning never relies on colour
+  alone. An `sr-only` "Data trust level: " prefix makes the label's purpose clear to screen
+  readers. `TRUST_DESCRIPTIONS` provides one plain sentence per level for footnotes.
 
 ### LockBadge
 
@@ -231,6 +244,7 @@ documented at the end of this section and exported from their feature folder.
   2px offset). Never remove it with `outline: none` unless a stronger replacement is added.
 - **Never use colour alone:** pair colour with text or an icon — for example the ↑/↓ delta
   arrows, the "Suppressed (k < 5)" label and the leaderboard tier text.
+- Trust labels: data-quality state is always shown as text plus icon, never colour alone.
 - **Label every input:** use a visible `<label htmlFor>` where possible, or an `sr-only` label
   when the design has no room. Placeholders are not labels.
 - **Hide decorative icons:** wrap emoji and glyph icons in `aria-hidden="true"` when the

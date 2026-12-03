@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ErrorBox, Footnote, GlassCard, KpiCard, Panel, Spinner, YearSelect } from '../../components/ui'
+import { ErrorBox, Footnote, GlassCard, KpiCard, Panel, Spinner, TRUST_DESCRIPTIONS, TrustLabel, YearSelect } from '../../components/ui'
 import {
   policyApi,
   type CategoryStat,
@@ -11,6 +11,7 @@ import {
 import BoxPlot from './charts/BoxPlot'
 import HeatMap from './charts/HeatMap'
 import SeasonalityChart from './charts/SeasonalityChart'
+import { overviewTrust } from './trust'
 import { PageHeader } from '../../components/PageHeader'
 import { useReportingYears } from '../../hooks/useReportingYears'
 
@@ -63,6 +64,7 @@ export default function OverviewPage() {
   const deltas = overview?.deltas ?? {}
   const totalDelta = deltas.total_kg_change_pct
   const medianDelta = deltas.median_intensity_change
+  const trust = overview ? overviewTrust(overview) : undefined
 
   return (
     <div className="space-y-6">
@@ -95,6 +97,7 @@ export default function OverviewPage() {
             }
             deltaColor={totalDelta !== undefined && totalDelta <= 0 ? 'text-electric-emerald' : 'text-sunset-gold'}
             hairline="bg-fresh-emerald"
+            badge={trust ? <TrustLabel level={trust} /> : undefined}
           />
           <KpiCard
             label="Median kg CO₂e / GN"
@@ -106,6 +109,7 @@ export default function OverviewPage() {
             }
             deltaColor={medianDelta !== undefined && medianDelta <= 0 ? 'text-electric-emerald' : 'text-sunset-gold'}
             hairline="bg-luminous-mint"
+            badge={trust ? <TrustLabel level={trust} /> : undefined}
           />
           <KpiCard
             label="Grid electricity share"
@@ -113,8 +117,13 @@ export default function OverviewPage() {
             delta="scope 2 driver"
             deltaColor="text-soft-sea-glass"
             hairline="bg-misty-blue-teal"
+            badge={trust ? <TrustLabel level={trust} /> : undefined}
           />
         </section>
+      ) : null}
+
+      {trust ? (
+        <Footnote>{`${TRUST_DESCRIPTIONS[trust]} Applies to emissions figures on this page.`}</Footnote>
       ) : null}
 
       <section className="grid gap-4 xl:grid-cols-[664px_1fr]">

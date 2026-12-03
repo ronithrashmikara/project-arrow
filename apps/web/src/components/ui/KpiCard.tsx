@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { GlassCard } from './GlassCard'
 
 export function KpiCard({
@@ -9,6 +10,7 @@ export function KpiCard({
   deltaColor = 'text-electric-emerald',
   hairline = 'bg-electric-emerald',
   hint,
+  badge,
 }: {
   label: string
   value: string
@@ -18,6 +20,7 @@ export function KpiCard({
   deltaColor?: string
   hairline?: string
   hint?: string
+  badge?: ReactNode
 }) {
   return (
     <GlassCard className="relative overflow-hidden px-4 py-4">
@@ -34,6 +37,7 @@ export function KpiCard({
         </p>
       ) : null}
       {hint ? <p className="mt-1 text-[11px] text-soft-sea-glass">{hint}</p> : null}
+      {badge ? <div className="mt-3">{badge}</div> : null}
     </GlassCard>
   )
 }

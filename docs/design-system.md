@@ -236,6 +236,17 @@ documented at the end of this section and exported from their feature folder.
   change, and the recent activity list uses `<time>` for dates. The component does not override
   the global focus ring.
 
+### ConsentLedger
+
+- **File:** `apps/web/src/features/consent/ConsentLedger.tsx`
+- **Export:** `apps/web/src/features/consent/index.ts`
+- **Purpose:** Read-only, newest-first table of consent grants and withdrawals.
+- **Props:** `repository?` (`ConsentRepository`, defaults to `consentRepo`).
+- **Accessibility:** The table has an `sr-only` caption, `scope="col"` headers and a
+  `scope="row"` date header, and sits in a horizontal scroll wrapper. Each date uses a `<time>`
+  element with the machine-readable value in `dateTime`. The action is always visible text in a
+  `Pill`; mint/copper tone is supplementary, so status never relies on colour alone.
+
 ## 6. Accessibility rules
 
 - **Touch targets:** interactive controls should be at least **44 × 44 px** (`h-11`). Add

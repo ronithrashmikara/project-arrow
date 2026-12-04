@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { apiScenarioRepo } from '../lib/repositories/apiScenarioRepository'
 import {
-  scenarioRepository,
   type Scenario,
   type ScenarioInput,
   type ScenarioRepository,
@@ -8,7 +8,7 @@ import {
 } from '../lib/repositories/scenarioRepository'
 
 // One job: own saved-scenario state and talk to the repository contract.
-export function useScenarios(repository: ScenarioRepository = scenarioRepository) {
+export function useScenarios(repository: ScenarioRepository = apiScenarioRepo) {
   const [scenarios, setScenarios] = useState<Scenario[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

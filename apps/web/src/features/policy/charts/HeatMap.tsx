@@ -1,17 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { DistrictHeatStat } from '../../../lib/api'
-
-/*
-  Sri Lanka district choropleth.
-
-  Boundaries come from the vendored geoBoundaries ADM2 release
-  (public/geo/sri-lanka-districts.geojson, Open Data Commons Open Database
-  Licence). Rendering is plain SVG with a simple equirectangular projection
-  scaled to the country bounding box, so no tile server or API key is needed.
-
-  Sequential ramp (low -> high kg CO2e / guest night):
-    #0C2B25 -> #123C3A -> #255454 -> #487674 -> #3DCF8E -> #6CE9B4
-*/
+import { districtLabel } from './districtLabel'
 
 const RAMP = ['#0C2B25', '#123C3A', '#255454', '#487674', '#3DCF8E', '#6CE9B4']
 
@@ -39,7 +28,6 @@ function normaliseDistrictName(raw: string): string {
   return raw.replace(/\s*District$/i, '').trim()
 }
 
-/** Equirectangular projection with a latitude correction, scaled to the bbox. */
 function buildProjection(features: Feature[]) {
   let minLon = Infinity
   let maxLon = -Infinity
@@ -139,6 +127,15 @@ export default function HeatMap({
     }
   }, [])
 
+  useEffect(() => {
+    if (!hovered) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setHovered(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [hovered])
+
   const { districts: shapes, width, height } = useMemo(
     () => buildProjection(features),
     [features],
@@ -165,15 +162,22 @@ export default function HeatMap({
         ? 'kg CO₂e / guest night'
         : 'median kg CO₂e / guest night'
 
+  const orderedShapes = useMemo(() => {
+    const hoveredName = hovered?.district
+    return [...shapes].sort((a, b) => {
+      if (a.name === hoveredName) return 1
+      if (b.name === hoveredName) return -1
+      return 0
+    })
+  }, [shapes, hovered])
+
   return (
     <div className="relative h-full w-full">
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="h-full w-full"
-        role="img"
-        aria-label={`Choropleth of ${metricLabel} by Sri Lanka district. ${
-          districts.filter((district) => !district.suppressed).length
-        } districts published, ${districts.filter((district) => district.suppressed).length} suppressed.`}
+        role="group"
+        aria-label="District map of median kg CO₂e per guest night"
       >
         <defs>
           <pattern id="hatch" width="8" height="8" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
@@ -189,40 +193,59 @@ export default function HeatMap({
           </filter>
         </defs>
 
-        {shapes.map((shape) => {
-          const data = byName.get(shape.name)
-          const suppressed = !data || data.suppressed
-          const value = data ? data[metric] : 0
-          const isHovered = hovered?.district === shape.name
+        <g role="list">
+          {orderedShapes.map((shape) => {
+            const data = byName.get(shape.name)
+            const suppressed = !data || data.suppressed
+            const value = data ? data[metric] : 0
+            const isHovered = hovered?.district === shape.name
+            const ariaLabel = data
+              ? districtLabel({
+                  district: shape.name,
+                  province: data.province || 'Unknown province',
+                  suppressed,
+                  medianIntensity: data.median_intensity,
+                  propertyCount: data.property_count,
+                })
+              : `${shape.name}: no data`
 
-          return (
-            <path
-              key={shape.name}
-              d={shape.path}
-              tabIndex={0}
-              role="listitem"
-              aria-label={
-                data
-                  ? `${shape.name}: ${suppressed ? 'suppressed, fewer than 5 properties' : `${value} ${metricLabel}`}`
-                  : `${shape.name}: no data`
-              }
-              onMouseEnter={() => setHovered(data ?? null)}
-              onMouseLeave={() => setHovered(null)}
-              onFocus={() => setHovered(data ?? null)}
-              onBlur={() => setHovered(null)}
-              fill={suppressed ? 'url(#hatch)' : rampColour(value, min, max)}
-              stroke={isHovered ? '#6CE9B4' : '#2BE38B'}
-              strokeWidth={isHovered ? 1.5 : 0.6}
-              strokeOpacity={isHovered ? 1 : 0.35}
-              filter={isHovered ? 'url(#selectedGlow)' : undefined}
-              style={{ cursor: 'pointer', outline: 'none' }}
-              className="transition-[stroke-width] duration-150"
-            />
-          )
-        })}
+            return (
+              <g key={shape.name} role="listitem">
+                <path
+                  d={shape.path}
+                  tabIndex={0}
+                  aria-label={ariaLabel}
+                  onMouseEnter={() => setHovered(data ?? null)}
+                  onMouseLeave={() => setHovered(null)}
+                  onFocus={() => setHovered(data ?? null)}
+                  onBlur={() => setHovered(null)}
+                  fill={suppressed ? 'url(#hatch)' : rampColour(value, min, max)}
+                  stroke={isHovered ? '#F8F9FB' : '#2BE38B'}
+                  strokeWidth={isHovered ? 3.5 : 0.6}
+                  strokeOpacity={isHovered ? 1 : 0.35}
+                  filter={isHovered ? 'url(#selectedGlow)' : undefined}
+                  className="cursor-pointer transition-[stroke-width] duration-150"
+                />
+                {suppressed ? (
+                  <text
+                    x={shape.centroid[0]}
+                    y={shape.centroid[1]}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                    aria-hidden="true"
+                    className="pointer-events-none select-none"
+                    fontSize="12"
+                    fill="#BE8144"
+                  >
+                    🔒
+                  </text>
+                ) : null}
+              </g>
+            )
+          })}
+        </g>
       </svg>
 
-      {/* Legend - bottom left inside the card */}
       <div className="pointer-events-none absolute bottom-3 left-3 rounded-[10px] border border-atmospheric-teal bg-deep-forest/85 px-3 py-2 backdrop-blur-md">
         <p className="text-[11px] text-soft-sea-glass">
           low → high {metricLabel}
@@ -237,20 +260,21 @@ export default function HeatMap({
         </p>
       </div>
 
-      {/* Hover readout */}
       {hovered ? (
         <div className="pointer-events-none absolute top-3 right-3 max-w-[220px] rounded-[10px] border border-mountain-teal bg-deep-forest/95 px-3 py-2 text-[11px] backdrop-blur-md">
           <p className="font-semibold text-paper">{hovered.district}</p>
           <p className="mt-1 text-soft-sea-glass">
             {hovered.suppressed ? (
-              <span className="text-warm-copper">Suppressed (k &lt; 5)</span>
+              <span className="text-warm-copper">figures withheld, fewer than 5 consenting properties</span>
             ) : (
               <>
                 <span className="block">
-                  Median intensity: {hovered.median_intensity} kg CO₂e / GN
+                  {hovered.province}
                 </span>
-                <span className="block">Properties: {hovered.property_count}</span>
-                <span className="block">Total: {hovered.total_kg.toLocaleString()} kg CO₂e</span>
+                <span className="block">
+                  Median {hovered.median_intensity} kg CO₂e / GN
+                </span>
+                <span className="block">{hovered.property_count} properties</span>
               </>
             )}
           </p>

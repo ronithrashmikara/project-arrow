@@ -120,23 +120,6 @@ export type Seasonality = {
   peak_months: string[]
 }
 
-export type LeaderboardEntry = {
-  pseudonym: string
-  category_group: string
-  size_band: string
-  rank: number
-  kg_per_guest_night: number
-  group_median: number
-  tier: 'Leader' | 'Good' | 'Needs improvement'
-  guest_nights: number
-}
-
-export type Leaderboard = {
-  entries: LeaderboardEntry[]
-  groups: number
-  k_threshold: number
-}
-
 export type ReportSection = { heading: string; body: string }
 
 export type BaselineReport = {
@@ -194,7 +177,6 @@ export const policyApi = {
   gis: (year?: string) => get<DistrictStat[]>('/policy/gis', { year }),
   categoryStats: (year?: string) => get<CategoryStat[]>('/policy/category-stats', { year }),
   seasonality: (year?: string) => get<Seasonality>('/policy/seasonality', { year }),
-  leaderboard: (year?: string) => get<Leaderboard>('/policy/leaderboard', { year }),
   baselineReport: (year?: string) => get<BaselineReport>('/policy/baseline-report', { year }),
   pathway: (year: string | undefined, scope1: number, scope2: number, scope3: number) =>
     get<PathwayResult>('/policy/pathway', {

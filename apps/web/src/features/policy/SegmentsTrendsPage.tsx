@@ -32,7 +32,7 @@ export default function SegmentsTrendsPage() {
 
       <Panel
         title="Trend over time"
-        description="Median-based national kg CO₂e per guest night by period"
+        description="National kg CO₂e per guest night by period, from total emissions divided by total guest nights"
       >
         <TrendChart points={trends} />
       </Panel>

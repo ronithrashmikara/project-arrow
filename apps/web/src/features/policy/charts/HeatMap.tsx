@@ -220,7 +220,7 @@ export default function HeatMap({
                   onFocus={() => setHovered(data ?? null)}
                   onBlur={() => setHovered(null)}
                   fill={suppressed ? 'url(#hatch)' : rampColour(value, min, max)}
-                  stroke={isHovered ? '#F8F9FB' : '#2BE38B'}
+                  stroke={isHovered ? 'var(--color-paper)' : '#2BE38B'}
                   strokeWidth={isHovered ? 3.5 : 0.6}
                   strokeOpacity={isHovered ? 1 : 0.35}
                   filter={isHovered ? 'url(#selectedGlow)' : undefined}
@@ -235,7 +235,7 @@ export default function HeatMap({
                     aria-hidden="true"
                     className="pointer-events-none select-none"
                     fontSize="12"
-                    fill="#BE8144"
+                    fill="var(--color-warm-copper)"
                   >
                     🔒
                   </text>

@@ -296,7 +296,7 @@ documented at the end of this section and exported from their feature folder.
 
 ## 7. Known gaps
 
-These are findings only; they are listed here, not fixed.
+These findings include some items already fixed inline; the rest remain open.
 
 1. **Touch targets below 44px**
    - Sidebar navigation links use `h-10` (40px) in `apps/web/src/App.tsx`.
@@ -345,7 +345,8 @@ These are findings only; they are listed here, not fixed.
      `role="img"`, `aria-label` or text alternative for the series.
    - The Recharts bar chart in `PathwayPage.tsx` is also still missing an accessible
      name/description.
-   - `BoxPlot` and `HeatMap` do provide `role="img"` and an `aria-label`.
+   - `BoxPlot` does provide `role="img"` and an `aria-label`; `HeatMap` uses `role="group"` with a
+     `role="list"` of districts instead.
 
 8. **Ambiguous map semantics**
    - Fixed for `HeatMap.tsx`: the SVG uses `role="group"` with an accessible name, districts are

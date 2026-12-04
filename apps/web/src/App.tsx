@@ -7,6 +7,7 @@ import PathwayPage from './features/policy/PathwayPage'
 import ReportPage from './features/policy/ReportPage'
 import SegmentsTrendsPage from './features/policy/SegmentsTrendsPage'
 import { ConsentLedgerPage } from './features/consent'
+import { ResearchHomePage } from './features/research'
 
 const NAV_ITEMS = [
   { to: '/policy', label: 'National overview', end: true },
@@ -17,6 +18,11 @@ const NAV_ITEMS = [
   { to: '/policy/export', label: 'Data export / API' },
   { to: '/policy/pathway', label: '2030 pathway' },
   { to: '/policy/consent-ledger', label: 'Consent ledger' },
+]
+
+const NAV_GROUPS = [
+  { title: 'Policy sections', items: NAV_ITEMS },
+  { title: 'Research sections', items: [{ to: '/research', label: 'Research home' }] },
 ]
 
 export default function App() {
@@ -59,43 +65,51 @@ export default function App() {
       </header>
 
       <div className="flex">
-        <nav aria-label="Policy sections" className="sidebar-surface sticky top-16 h-[calc(100svh-4rem)] w-56 shrink-0 px-4 py-5">
-          <ul className="space-y-2">
-            {NAV_ITEMS.map((item) => (
-              <li key={item.to}>
-                <NavLink
-                  to={item.to}
-                  end={item.end}
-                  className={({ isActive }) =>
-                    [
-                      'relative flex h-10 items-center rounded-[10px] px-3 text-sm transition-colors',
-                      isActive
-                        ? 'bg-forest-shadow font-semibold text-paper'
-                        : 'font-medium text-soft-sea-glass hover:bg-forest-shadow/50 hover:text-paper',
-                    ].join(' ')
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      {isActive ? (
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-y-1 left-0 w-[3px] rounded-full bg-electric-emerald"
-                        />
-                      ) : null}
-                      {item.label}
-                    </>
-                  )}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
+        <div className="sidebar-surface sticky top-16 h-[calc(100svh-4rem)] w-56 shrink-0 px-4 py-5">
+          {NAV_GROUPS.map((group, index) => (
+            <nav
+              key={group.title}
+              aria-label={group.title}
+              className={index > 0 ? 'mt-6' : undefined}
+            >
+              <ul className="space-y-2">
+                {group.items.map((item) => (
+                  <li key={item.to}>
+                    <NavLink
+                      to={item.to}
+                      end={item.end}
+                      className={({ isActive }) =>
+                        [
+                          'relative flex h-10 items-center rounded-[10px] px-3 text-sm transition-colors',
+                          isActive
+                            ? 'bg-forest-shadow font-semibold text-paper'
+                            : 'font-medium text-soft-sea-glass hover:bg-forest-shadow/50 hover:text-paper',
+                        ].join(' ')
+                      }
+                    >
+                      {({ isActive }) => (
+                        <>
+                          {isActive ? (
+                            <span
+                              aria-hidden="true"
+                              className="absolute inset-y-1 left-0 w-[3px] rounded-full bg-electric-emerald"
+                            />
+                          ) : null}
+                          {item.label}
+                        </>
+                      )}
+                    </NavLink>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          ))}
 
           <p className="mt-8 border-t border-forest-shadow pt-4 text-[11px] leading-4 text-misty-blue-teal">
             Read-only analytics. No property identities, contacts or raw bills are exposed in this
             role.
           </p>
-        </nav>
+        </div>
 
         <main id="main" className="min-w-0 flex-1 px-8 py-8">
           <Routes>
@@ -108,6 +122,7 @@ export default function App() {
             <Route path="/policy/export" element={<ExportPage />} />
             <Route path="/policy/pathway" element={<PathwayPage />} />
             <Route path="/policy/consent-ledger" element={<ConsentLedgerPage />} />
+            <Route path="/research" element={<ResearchHomePage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>

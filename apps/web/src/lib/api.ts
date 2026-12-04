@@ -149,6 +149,18 @@ export type PathwayResult = {
   }
 }
 
+export type ApiScenario = {
+  id: string
+  name: string
+  year: string
+  scope1: number
+  scope2: number
+  scope3: number
+  createdAt: string
+}
+
+export type ScenarioPayload = Omit<ApiScenario, 'id' | 'createdAt'>
+
 async function get<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
   const search = new URLSearchParams()
   if (params) {
@@ -162,6 +174,25 @@ async function get<T>(path: string, params?: Record<string, string | number | un
     const detail = await response.text()
     throw new Error(`${response.status} ${response.statusText} - ${detail}`)
   }
+  return (await response.json()) as T
+}
+
+async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${BASE}${path}`, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const detail = await response.text()
+    if (response.status === 404) throw new Error('Scenario not found')
+    if (response.status === 422) {
+      const parsed = JSON.parse(detail) as { detail: Array<{ msg: string }> }
+      throw new Error(parsed.detail.map((item) => item.msg).join(', '))
+    }
+    throw new Error(`${response.status} ${response.statusText}${detail ? ` - ${detail}` : ''}`)
+  }
+  if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
 
@@ -188,4 +219,11 @@ export const policyApi = {
   exportJson: (year?: string) => get<DistrictHeatStat[]>('/policy/district-stats', { year }),
   exportUrl: (year?: string) =>
     `${BASE}/policy/export.csv${year ? `?year=${encodeURIComponent(year)}` : ''}`,
+  scenarios: {
+    list: () => get<ApiScenario[]>('/policy/scenarios'),
+    create: (payload: ScenarioPayload) => send<ApiScenario>('POST', '/policy/scenarios', payload),
+    update: (id: string, payload: Partial<ScenarioPayload>) =>
+      send<ApiScenario>('PUT', `/policy/scenarios/${id}`, payload),
+    remove: (id: string) => send<void>('DELETE', `/policy/scenarios/${id}`),
+  },
 }

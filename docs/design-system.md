@@ -266,6 +266,13 @@ documented at the end of this section and exported from their feature folder.
   visually hidden table repeats the published points (period, intensity, guest nights) for screen
   readers. Suppressed points are skipped, with a visible `Footnote` giving the count.
 
+### HeatMap
+
+- **File:** `apps/web/src/features/policy/charts/HeatMap.tsx`
+- **Purpose:** Inline SVG choropleth of Sri Lanka districts for policy metrics.
+- **Props:** `districts` (`DistrictHeatStat[]`), `metric?` (`'median_intensity' | 'total_kg' | 'kg_per_guest_night'`, default `'median_intensity'`).
+- **Accessibility:** The SVG is a `role="group"` with an accessible name; district shapes are in a `role="list"` and each is a `role="listitem"` with a tab stop. Focus uses a visible high-contrast stroke (no `outline: none`). Accessible names come from `districtLabel.ts` (published vs suppressed wording). The tooltip appears on hover and on focus, hides on blur and on Escape, and mirrors the accessible text. Suppressed districts show a hatch fill plus a decorative lock (`aria-hidden`) and are described by text only. The overview page links to the district breakdown table as a text alternative.
+
 ## 6. Accessibility rules
 
 - **Touch targets:** interactive controls should be at least **44 × 44 px** (`h-11`). Add
@@ -305,13 +312,10 @@ These are findings only; they are listed here, not fixed.
      44px minimum touch target.
 
 3. **Map focus is invisible**
-   - `apps/web/src/features/policy/charts/HeatMap.tsx` makes each district path focusable
-     (`tabIndex={0}`) but sets `style={{ outline: 'none' }}`. That inline style overrides the
-     global `:focus-visible` ring, so keyboard users cannot see which district is focused.
-   - `Button` and the raw PathwayPage inputs do not declare their own `focus-visible:`
-     utilities, but the global `:focus-visible` rule in `index.css` does apply to them, so they
-     are not counted as missing-focus gaps. Only inline overrides such as the map's remove the
-     ring.
+   - Fixed for `HeatMap.tsx`: district paths are focusable inside a `role="group"`/`role="list"`
+     structure, `outline: none` is removed, and a visible high-contrast focus stroke is applied
+     (tooltip also appears on focus). (`Button` and raw PathwayPage inputs are not the source of
+     this gap.)
 
 4. **Low-contrast small text**
    - `text-misty-blue-teal` is used at 11–12px in several places, but it is only **3.58:1** on
@@ -344,9 +348,8 @@ These are findings only; they are listed here, not fixed.
    - `BoxPlot` and `HeatMap` do provide `role="img"` and an `aria-label`.
 
 8. **Ambiguous map semantics**
-   - `HeatMap.tsx` puts `role="listitem"` on focusable SVG paths without a parent `role="list"`,
-     and the whole SVG is `role="img"`. This is an invalid/ambiguous ARIA structure; some
-     screen readers may ignore the per-district labels.
+   - Fixed for `HeatMap.tsx`: the SVG uses `role="group"` with an accessible name, districts are
+     wrapped in a `role="list"`, and each focusable district is a `role="listitem"`.
 
 9. **EmptyState is not announced**
    - `EmptyState` has no `role="status"` or `aria-live`, so a panel that changes from data to an

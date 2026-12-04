@@ -3,8 +3,7 @@
 /*
   Project Arrow - "Midnight Jungle" design tokens.
   Dark-only glassmorphism theme for the R5 Policy Analyst module.
-  Contrast pairs are documented in the design spec and verified in
-  apps/web/src/components/ui.tsx usage notes.
+  Contrast pairs are documented in the design spec.
 */
 @theme {
   --color-midnight: #040a05;

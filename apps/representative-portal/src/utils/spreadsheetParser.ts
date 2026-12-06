@@ -8,6 +8,7 @@ export interface ParsedSpreadsheet {
   sheetName: string;
   headers: string[];
   rows: Record<string, string>[];
+  matrix: string[][];
 }
 
 /** Parse a .csv or .xlsx File into headers and row objects. */
@@ -265,5 +266,5 @@ function matrixToParsedSpreadsheet(matrix: string[][], sheetName: string): Parse
     if (hasValue) rows.push(rowObj);
   }
 
-  return { sheetName, headers, rows };
+  return { sheetName, headers, rows, matrix };
 }

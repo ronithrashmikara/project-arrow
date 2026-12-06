@@ -93,6 +93,11 @@ export function addLedgerEntries(entries: LedgerEntry[]): LedgerEntry[] {
   return updated;
 }
 
+/** Clear all confirmed ledger entries from localStorage. */
+export function clearLedgerEntries(): void {
+  saveLedgerEntries([]);
+}
+
 /** Mark any offline-queued manual entries as synced when connectivity returns. */
 export function syncOfflineManualEntries(): number {
   const existing = getLedgerEntries();

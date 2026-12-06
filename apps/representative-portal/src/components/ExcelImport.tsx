@@ -6,6 +6,7 @@ import {
   AlertCircle,
   Trash2,
   Loader2,
+  Building2,
 } from 'lucide-react';
 import { parseSpreadsheetFile, ParsedSpreadsheet } from '../utils/spreadsheetParser';
 import { addLedgerEntries, computeSha256, LedgerEntry } from '../services/ledgerStore';
@@ -15,55 +16,314 @@ interface ExcelImportProps {
   onImported?: () => void;
 }
 
-function inferScopeAndMetric(row: Record<string, string>, headers: string[]): {
+interface NormalizedImportRow {
+  period: string;
+  property?: string;
   category: string;
-  scope: 'Scope 1' | 'Scope 2' | 'Scope 3';
-  summaryValue: string;
+  value: string;
   numericValue?: number;
   unit?: string;
-  periodOrDate: string;
+  scope: 'Scope 1' | 'Scope 2' | 'Scope 3';
+  rawDetails: Record<string, string>;
+}
+
+const MONTH_NAME_TO_NUM: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+
+function inferScope(category: string, unit: string): 'Scope 1' | 'Scope 2' | 'Scope 3' {
+  const combined = `${category} ${unit}`.toUpperCase();
+  if (
+    combined.includes('FUEL') ||
+    combined.includes('LPG') ||
+    combined.includes('DIESEL') ||
+    combined.includes('PETROL') ||
+    combined.includes('GENERATOR') ||
+    combined.includes('GAS')
+  ) {
+    return 'Scope 1';
+  }
+  if (
+    combined.includes('ELECTRICITY') ||
+    combined.includes('KWH') ||
+    combined.includes('UTILITIES · ELECTRICITY') ||
+    combined.includes('GRID')
+  ) {
+    return 'Scope 2';
+  }
+  return 'Scope 3';
+}
+
+function parseMonthHeader(header: string): number | null {
+  const trimmed = header.trim();
+  // Match "4 (Apr)", "12 (Dec)", "1 (Jan)"
+  const numParen = trimmed.match(/^(\d{1,2})\s*\(\s*([a-z]{3,9})\s*\)/i);
+  if (numParen) {
+    const num = parseInt(numParen[1], 10);
+    if (num >= 1 && num <= 12) return num;
+    const byName = MONTH_NAME_TO_NUM[numParen[2].slice(0, 3).toLowerCase()];
+    if (byName) return byName;
+  }
+  // Match standalone month name like "Apr", "May 2025", "April"
+  const nameOnly = trimmed.match(/^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/i);
+  if (nameOnly) {
+    return MONTH_NAME_TO_NUM[nameOnly[1].toLowerCase()] || null;
+  }
+  return null;
+}
+
+function extractMetadataFromTopRows(topRows: string[][]): {
+  propertyName?: string;
+  startYear: number;
+  endYear: number;
 } {
-  const lowerMap = new Map<string, string>();
-  headers.forEach((h) => lowerMap.set(h.toLowerCase(), row[h] || ''));
+  let propertyName: string | undefined;
+  let startYear = 2025;
+  let endYear = 2026;
+  let yearFound = false;
 
-  const findVal = (keys: string[]): string => {
-    for (const [k, v] of lowerMap.entries()) {
-      if (keys.some((needle) => k.includes(needle)) && v) return v;
+  for (const row of topRows) {
+    for (let c = 0; c < row.length; c++) {
+      const cell = (row[c] || '').trim();
+      if (!cell) continue;
+
+      // Property Name detection: "Property Name: Luna Laguna" or adjacent cell
+      const inlineProp = cell.match(/^(?:property(?:\s*name)?|hotel(?:\s*name)?)\s*[:\-]\s*(.+)$/i);
+      if (inlineProp && inlineProp[1].trim()) {
+        propertyName = inlineProp[1].trim();
+      } else if (/^(?:property(?:\s*name)?|hotel(?:\s*name)?)\s*:?$/i.test(cell)) {
+        const nextVal = row.slice(c + 1).find((v) => v.trim() !== '');
+        if (nextVal) propertyName = nextVal.trim();
+      }
+
+      // Financial year detection: "2025/2026", "2025-2026", "FY 2025/26"
+      if (!yearFound) {
+        const fyRange = cell.match(/\b(20\d{2})\s*[\/\-–]\s*(20\d{2}|\d{2})\b/);
+        if (fyRange) {
+          startYear = parseInt(fyRange[1], 10);
+          const second = fyRange[2].length === 2 ? `20${fyRange[2]}` : fyRange[2];
+          endYear = parseInt(second, 10);
+          yearFound = true;
+        } else {
+          const singleYear = cell.match(/\b(20\d{2})\b/);
+          if (singleYear) {
+            startYear = parseInt(singleYear[1], 10);
+            endYear = startYear + 1;
+            yearFound = true;
+          }
+        }
+      }
     }
-    return '';
-  };
-
-  const category =
-    findVal(['category', 'utility', 'source', 'type', 'activity', 'item']) ||
-    'TTVC Resource Entry';
-  const periodOrDate =
-    findVal(['month', 'period', 'date', 'year']) || new Date().toISOString().slice(0, 7);
-  const unit = findVal(['unit', 'uom']) || '';
-  const qtyRaw = findVal(['quantity', 'qty', 'usage', 'consumption', 'kwh', 'm3', 'kg', 'liters', 'litres', 'amount', 'value']);
-
-  const parsedNum = parseFloat(qtyRaw.replace(/,/g, ''));
-  const numericValue = Number.isFinite(parsedNum) ? parsedNum : undefined;
-
-  const catUpper = `${category} ${unit}`.toUpperCase();
-  let scope: 'Scope 1' | 'Scope 2' | 'Scope 3' = 'Scope 2';
-  if (catUpper.includes('LPG') || catUpper.includes('DIESEL') || catUpper.includes('FUEL') || catUpper.includes('PETROL') || catUpper.includes('GAS')) {
-    scope = 'Scope 1';
-  } else if (catUpper.includes('WATER') || catUpper.includes('WASTE') || catUpper.includes('LAUNDRY') || catUpper.includes('TRANSPORT') || catUpper.includes('M3')) {
-    scope = 'Scope 3';
   }
 
-  const summaryValue =
-    numericValue !== undefined
-      ? `${numericValue.toLocaleString()}${unit ? ` ${unit}` : ''}`
-      : qtyRaw || '—';
+  return { propertyName, startYear, endYear };
+}
 
-  return { category, scope, summaryValue, numericValue, unit: unit || undefined, periodOrDate };
+function tryParseTtvcMatrix(matrix: string[][]): {
+  isMatrix: boolean;
+  propertyName?: string;
+  entries: NormalizedImportRow[];
+} {
+  // Find the header row containing Category, Item/Detail, Unit, and month columns
+  let headerIdx = -1;
+  let catCol = -1;
+  let itemCol = -1;
+  let unitCol = -1;
+  let monthCols: { colIdx: number; monthNum: number; label: string }[] = [];
+
+  for (let r = 0; r < Math.min(matrix.length, 25); r++) {
+    const row = matrix[r];
+    let foundCat = -1;
+    let foundItem = -1;
+    let foundUnit = -1;
+    const foundMonths: { colIdx: number; monthNum: number; label: string }[] = [];
+
+    row.forEach((rawCell, c) => {
+      const cell = rawCell.trim().toLowerCase();
+      if (!cell) return;
+      if (foundCat === -1 && (cell === 'category' || cell.startsWith('category'))) {
+        foundCat = c;
+      } else if (
+        foundItem === -1 &&
+        (cell.includes('item') || cell.includes('detail') || cell.includes('description'))
+      ) {
+        foundItem = c;
+      } else if (foundUnit === -1 && (cell === 'unit' || cell === 'units' || cell === 'uom')) {
+        foundUnit = c;
+      } else {
+        const mNum = parseMonthHeader(rawCell);
+        if (mNum !== null) {
+          foundMonths.push({ colIdx: c, monthNum: mNum, label: rawCell.trim() });
+        }
+      }
+    });
+
+    if (foundCat !== -1 && foundUnit !== -1 && foundMonths.length >= 2) {
+      headerIdx = r;
+      catCol = foundCat;
+      itemCol = foundItem;
+      unitCol = foundUnit;
+      monthCols = foundMonths;
+      break;
+    }
+  }
+
+  if (headerIdx === -1) {
+    return { isMatrix: false, entries: [] };
+  }
+
+  const { propertyName, startYear, endYear } = extractMetadataFromTopRows(
+    matrix.slice(0, headerIdx),
+  );
+
+  const entries: NormalizedImportRow[] = [];
+  let lastCategory = '';
+
+  for (let r = headerIdx + 1; r < matrix.length; r++) {
+    const row = matrix[r];
+    const rawCat = (row[catCol] || '').trim();
+    const rawItem = itemCol !== -1 ? (row[itemCol] || '').trim() : '';
+    const rawUnit = (row[unitCol] || '').trim();
+
+    const firstNonEmpty = row.find((c) => c.trim() !== '') || '';
+    const rowUpper = `${rawCat} ${rawItem} ${firstNonEmpty}`.toUpperCase();
+
+    // Skip metadata rows
+    if (/^(?:ADDRESS|PHONE|TEL|EMAIL|SOURCE|PROPERTY|PREPARED|NOTES?)\s*:/i.test(firstNonEmpty)) {
+      continue;
+    }
+
+    // Skip Summary / Total rows
+    if (
+      /^SUMMARY\b/i.test(rawCat) ||
+      /^SUMMARY\b/i.test(rawItem) ||
+      /^TOTAL\b/i.test(rawCat) ||
+      /^GRAND\s*TOTAL\b/i.test(rawCat) ||
+      rowUpper.includes('SUMMARY')
+    ) {
+      lastCategory = '';
+      continue;
+    }
+
+    // Check if any month column has a valid numeric value
+    const hasMonthValues = monthCols.some(({ colIdx }) => {
+      const val = (row[colIdx] || '').trim();
+      if (!val || val === '-' || /^n\/?a$/i.test(val) || val.startsWith('#')) return false;
+      return Number.isFinite(parseFloat(val.replace(/,/g, '')));
+    });
+
+    // Skip section dividers (e.g., ENERGY CONSUMPTION) or rows with no unit and no month values
+    if (!rawUnit && !hasMonthValues) {
+      lastCategory = '';
+      continue;
+    }
+
+    if (rawCat) {
+      lastCategory = rawCat;
+    }
+
+    const effectiveCategory = rawCat || lastCategory;
+    if (!effectiveCategory && !rawItem) continue;
+
+    const combinedCategory =
+      effectiveCategory && rawItem && effectiveCategory.toLowerCase() !== rawItem.toLowerCase()
+        ? `${effectiveCategory} · ${rawItem}`
+        : effectiveCategory || rawItem;
+
+    const scope = inferScope(combinedCategory, rawUnit);
+
+    for (const { colIdx, monthNum, label } of monthCols) {
+      const rawCell = (row[colIdx] || '').trim();
+      if (!rawCell || rawCell === '-' || /^n\/?a$/i.test(rawCell) || rawCell.startsWith('#')) {
+        continue;
+      }
+
+      const cleanedNum = parseFloat(rawCell.replace(/,/g, ''));
+      if (!Number.isFinite(cleanedNum)) continue;
+
+      const year = monthNum >= 4 ? startYear : endYear;
+      const period = `${year}-${String(monthNum).padStart(2, '0')}`;
+      const formattedNum = Number.isInteger(cleanedNum)
+        ? String(cleanedNum)
+        : cleanedNum.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
+      const displayValue = rawUnit ? `${formattedNum} ${rawUnit}` : formattedNum;
+
+      entries.push({
+        period,
+        property: propertyName,
+        category: combinedCategory,
+        value: displayValue,
+        numericValue: cleanedNum,
+        unit: rawUnit || undefined,
+        scope,
+        rawDetails: {
+          property: propertyName || '',
+          category: effectiveCategory,
+          item: rawItem,
+          unit: rawUnit,
+          monthColumn: label,
+          period,
+          rawValue: rawCell,
+        },
+      });
+    }
+  }
+
+  return { isMatrix: true, propertyName, entries };
+}
+
+function parseFlatRows(parsed: ParsedSpreadsheet): NormalizedImportRow[] {
+  return parsed.rows.map((row) => {
+    const lowerMap = new Map<string, string>();
+    parsed.headers.forEach((h) => lowerMap.set(h.toLowerCase(), row[h] || ''));
+
+    const findVal = (keys: string[]): string => {
+      for (const [k, v] of lowerMap.entries()) {
+        if (keys.some((needle) => k.includes(needle)) && v) return v;
+      }
+      return '';
+    };
+
+    const category =
+      findVal(['category', 'utility', 'source', 'type', 'activity', 'item']) ||
+      'TTVC Resource Entry';
+    const period =
+      findVal(['month', 'period', 'date', 'year']) || new Date().toISOString().slice(0, 7);
+    const property = findVal(['property', 'hotel', 'site']) || undefined;
+    const unit = findVal(['unit', 'uom']) || '';
+    const qtyRaw = findVal([
+      'quantity', 'qty', 'usage', 'consumption', 'kwh', 'm3', 'kg', 'liters', 'litres', 'amount', 'value',
+    ]);
+
+    const parsedNum = parseFloat(qtyRaw.replace(/,/g, ''));
+    const numericValue = Number.isFinite(parsedNum) ? parsedNum : undefined;
+    const value =
+      numericValue !== undefined
+        ? `${numericValue.toLocaleString()}${unit ? ` ${unit}` : ''}`
+        : qtyRaw || '—';
+
+    return {
+      period,
+      property,
+      category,
+      value,
+      numericValue,
+      unit: unit || undefined,
+      scope: inferScope(category, unit),
+      rawDetails: row,
+    };
+  });
 }
 
 export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }) => {
   const [dragActive, setDragActive] = useState<boolean>(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [parsed, setParsed] = useState<ParsedSpreadsheet | null>(null);
+  const [sheetName, setSheetName] = useState<string>('');
+  const [propertyName, setPropertyName] = useState<string | undefined>(undefined);
+  const [isMatrixFormat, setIsMatrixFormat] = useState<boolean>(false);
+  const [normalizedRows, setNormalizedRows] = useState<NormalizedImportRow[]>([]);
   const [submittedBy, setSubmittedBy] = useState<string>('Hotel Sustainability Rep');
   const [parsing, setParsing] = useState<boolean>(false);
   const [importing, setImporting] = useState<boolean>(false);
@@ -78,12 +338,29 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
     setParsing(true);
     try {
       const result = await parseSpreadsheetFile(file);
+      const matrixResult = tryParseTtvcMatrix(result.matrix);
+
+      if (matrixResult.isMatrix) {
+        if (matrixResult.entries.length === 0) {
+          throw new Error(
+            'Found TTVC table headers, but no non-empty monthly values were detected.',
+          );
+        }
+        setIsMatrixFormat(true);
+        setPropertyName(matrixResult.propertyName);
+        setNormalizedRows(matrixResult.entries);
+      } else {
+        setIsMatrixFormat(false);
+        setPropertyName(undefined);
+        setNormalizedRows(parseFlatRows(result));
+      }
+
       setSelectedFile(file);
-      setParsed(result);
+      setSheetName(result.sheetName);
     } catch (err: any) {
       setError(err?.message || 'Could not read spreadsheet file.');
       setSelectedFile(null);
-      setParsed(null);
+      setNormalizedRows([]);
     } finally {
       setParsing(false);
     }
@@ -100,14 +377,16 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
 
   const clearFile = () => {
     setSelectedFile(null);
-    setParsed(null);
+    setNormalizedRows([]);
+    setPropertyName(undefined);
+    setIsMatrixFormat(false);
     setError(null);
     setImportedCount(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleConfirmImport = async () => {
-    if (!parsed || !selectedFile) return;
+    if (normalizedRows.length === 0 || !selectedFile) return;
     if (!submittedBy.trim()) {
       setError('Please enter your name or staff ID before importing.');
       return;
@@ -121,25 +400,22 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
       const fileHash = await computeSha256(fileBuffer);
       const timestamp = new Date().toISOString();
 
-      const entries: LedgerEntry[] = parsed.rows.map((row, idx) => {
-        const meta = inferScopeAndMetric(row, parsed.headers);
-        return {
-          id: `excel-${fileHash.slice(0, 8)}-${idx}-${Date.now()}`,
-          source: 'excel_import',
-          category: meta.category,
-          scope: meta.scope,
-          summaryValue: meta.summaryValue,
-          numericValue: meta.numericValue,
-          unit: meta.unit,
-          periodOrDate: meta.periodOrDate,
-          accountOrRef: `${selectedFile.name} (Row ${idx + 2})`,
-          submittedBy: submittedBy.trim(),
-          timestamp,
-          evidenceHash: fileHash,
-          syncStatus: isOnline ? 'synced' : 'queued_offline',
-          details: row,
-        };
-      });
+      const entries: LedgerEntry[] = normalizedRows.map((row, idx) => ({
+        id: `excel-${fileHash.slice(0, 8)}-${idx}-${Date.now()}`,
+        source: 'excel_import',
+        category: row.category,
+        scope: row.scope,
+        summaryValue: row.value,
+        numericValue: row.numericValue,
+        unit: row.unit,
+        periodOrDate: row.period,
+        accountOrRef: row.property ? `${row.property} • ${selectedFile.name}` : selectedFile.name,
+        submittedBy: submittedBy.trim(),
+        timestamp,
+        evidenceHash: fileHash,
+        syncStatus: isOnline ? 'synced' : 'queued_offline',
+        details: row.rawDetails,
+      }));
 
       addLedgerEntries(entries);
       setImportedCount(entries.length);
@@ -163,7 +439,7 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
             </h2>
           </div>
           <p className="text-xs text-brand-seaglass/70 mt-1">
-            Upload legacy TTVC Resource Efficiency workbooks (.xlsx or .csv) to preview and import historical readings.
+            Upload TTVC Resource Efficiency workbooks (.xlsx or .csv) to preview monthly entries and import them into the ledger.
           </p>
         </div>
 
@@ -180,7 +456,7 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
       </div>
 
       {/* Upload Dropzone */}
-      {!parsed && (
+      {normalizedRows.length === 0 && (
         <div
           onDragEnter={(e) => { e.preventDefault(); setDragActive(true); }}
           onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
@@ -205,7 +481,7 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
             <span className="text-brand-emerald-electric underline underline-offset-4">browse</span>
           </h3>
           <p className="text-xs text-brand-seaglass/60 mt-2 max-w-md">
-            Supports Excel (.xlsx) and Comma-Separated (.csv) files with header columns such as Month, Category, Quantity, and Unit.
+            Automatically detects multi-month TTVC Resource Efficiency matrices as well as standard CSV spreadsheets.
           </p>
           <div className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-teal-atmospheric/80 border border-brand-teal-mountain text-xs font-medium text-brand-white">
             <Upload className="w-4 h-4 text-brand-emerald-electric" />
@@ -229,16 +505,27 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
       )}
 
       {/* Preview Table */}
-      {parsed && (
+      {normalizedRows.length > 0 && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-brand-forest-shadow/70 border border-brand-teal-mountain/40 text-xs">
-            <div className="flex items-center gap-2 text-brand-white font-medium">
+            <div className="flex flex-wrap items-center gap-2.5 text-brand-white font-medium">
               <FileSpreadsheet className="w-4 h-4 text-brand-emerald-electric" />
               <span>{selectedFile?.name}</span>
-              <span className="text-brand-seaglass/60">• Sheet: {parsed.sheetName}</span>
+              <span className="text-brand-seaglass/60">• Sheet: {sheetName}</span>
+              {propertyName && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-brand-teal-atmospheric/80 border border-brand-teal-mountain text-brand-emerald-mint">
+                  <Building2 className="w-3 h-3" />
+                  {propertyName}
+                </span>
+              )}
+              {isMatrixFormat && (
+                <span className="px-2 py-0.5 rounded-full bg-brand-forest-deep border border-brand-teal-mountain/60 text-[11px] text-brand-seaglass">
+                  TTVC Multi-Month Matrix
+                </span>
+              )}
             </div>
             <span className="px-2.5 py-1 rounded-full bg-brand-emerald-electric/15 text-brand-emerald-mint font-semibold">
-              {parsed.rows.length} rows ready to import
+              {normalizedRows.length} monthly entries ready
             </span>
           </div>
 
@@ -247,31 +534,45 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
               <thead className="sticky top-0 bg-brand-forest-shadow text-brand-seaglass border-b border-brand-teal-mountain/50">
                 <tr>
                   <th className="py-2.5 px-3 font-semibold text-[11px] text-brand-seaglass/60">#</th>
-                  {parsed.headers.map((h) => (
-                    <th key={h} className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                      {h}
-                    </th>
-                  ))}
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Period</th>
+                  {propertyName && (
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Property</th>
+                  )}
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Category</th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Value</th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Scope</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-brand-teal-mountain/25">
-                {parsed.rows.slice(0, 50).map((row, idx) => (
+                {normalizedRows.slice(0, 60).map((row, idx) => (
                   <tr key={idx} className="hover:bg-brand-forest-shadow/40 transition-colors">
                     <td className="py-2 px-3 text-brand-seaglass/50 font-mono">{idx + 1}</td>
-                    {parsed.headers.map((h) => (
-                      <td key={h} className="py-2 px-3 text-brand-white whitespace-nowrap">
-                        {row[h] || <span className="text-brand-seaglass/30">—</span>}
+                    <td className="py-2 px-3 text-brand-emerald-mint font-mono whitespace-nowrap">
+                      {row.period}
+                    </td>
+                    {propertyName && (
+                      <td className="py-2 px-3 text-brand-seaglass whitespace-nowrap">
+                        {row.property || propertyName}
                       </td>
-                    ))}
+                    )}
+                    <td className="py-2 px-3 text-brand-white font-medium whitespace-nowrap">
+                      {row.category}
+                    </td>
+                    <td className="py-2 px-3 text-brand-emerald-electric font-semibold whitespace-nowrap">
+                      {row.value}
+                    </td>
+                    <td className="py-2 px-3 text-brand-seaglass/80 whitespace-nowrap">
+                      {row.scope}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          {parsed.rows.length > 50 && (
+          {normalizedRows.length > 60 && (
             <p className="text-[11px] text-brand-seaglass/60">
-              Showing first 50 rows of {parsed.rows.length}. All {parsed.rows.length} rows will be imported.
+              Showing first 60 entries of {normalizedRows.length}. All {normalizedRows.length} entries will be imported.
             </p>
           )}
 
@@ -279,7 +580,7 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
             <div className="p-3.5 rounded-xl bg-brand-emerald-fresh/10 border border-brand-emerald-fresh/40 text-brand-emerald-mint text-xs flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-brand-emerald-electric flex-shrink-0" />
               <span>
-                Successfully imported {importedCount} workbook rows into Confirmed Ledger History.
+                Successfully imported {importedCount} entries into Confirmed Ledger History.
               </span>
             </div>
           )}
@@ -304,7 +605,7 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
               {importing ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Importing Rows...</span>
+                  <span>Importing Entries...</span>
                 </>
               ) : importedCount !== null ? (
                 <>
@@ -314,7 +615,7 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({ isOnline, onImported }
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Confirm & Import {parsed.rows.length} Rows</span>
+                  <span>Confirm & Import {normalizedRows.length} Entries</span>
                 </>
               )}
             </button>

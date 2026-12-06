@@ -7,8 +7,9 @@ import {
   Clock,
   CheckCircle2,
   HardDriveDownload,
+  Trash2,
 } from 'lucide-react';
-import { LedgerEntry, LedgerSource } from '../services/ledgerStore';
+import { clearLedgerEntries, LedgerEntry, LedgerSource } from '../services/ledgerStore';
 
 interface LedgerHistoryProps {
   entries: LedgerEntry[];
@@ -24,6 +25,7 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
   const [search, setSearch] = useState<string>('');
   const [sourceFilter, setSourceFilter] = useState<'all' | LedgerSource>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState<boolean>(false);
 
   const filtered = entries.filter((entry) => {
     if (sourceFilter !== 'all' && entry.source !== sourceFilter) return false;
@@ -65,11 +67,46 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
           </p>
         </div>
 
-        {/* Summary Badge */}
-        <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-brand-forest-shadow/80 border border-brand-teal-mountain/50 text-xs">
-          <FileCheck2 className="w-4 h-4 text-brand-emerald-electric" />
-          <span className="text-brand-seaglass">Total Records:</span>
-          <span className="font-bold text-brand-white">{entries.length}</span>
+        {/* Summary & Clear History Controls */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-brand-forest-shadow/80 border border-brand-teal-mountain/50 text-xs">
+            <FileCheck2 className="w-4 h-4 text-brand-emerald-electric" />
+            <span className="text-brand-seaglass">Total Records:</span>
+            <span className="font-bold text-brand-white">{entries.length}</span>
+          </div>
+
+          {entries.length > 0 && !confirmClear && (
+            <button
+              type="button"
+              onClick={() => setConfirmClear(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-brand-forest-shadow/80 hover:bg-brand-copper-warm/20 border border-brand-teal-mountain/50 hover:border-brand-gold-sunset/50 text-xs font-medium text-brand-seaglass hover:text-brand-gold-sunset transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear History</span>
+            </button>
+          )}
+
+          {entries.length > 0 && confirmClear && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  clearLedgerEntries();
+                  setConfirmClear(false);
+                }}
+                className="px-3 py-2 rounded-xl bg-brand-copper-warm text-brand-white text-xs font-semibold hover:bg-brand-gold-sunset hover:text-brand-midnight transition-colors"
+              >
+                Confirm Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClear(false)}
+                className="px-3 py-2 rounded-xl bg-brand-forest-shadow border border-brand-teal-mountain/50 text-xs text-brand-seaglass hover:text-brand-white transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

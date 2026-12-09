@@ -1,5 +1,7 @@
 // src/lib/repositories/scenarioRepository.ts
 
+import { ApiScenarioRepository } from './apiScenarioRepository';
+
 export interface Scenario {
   id: string;
   name: string;
@@ -24,7 +26,7 @@ export interface ScenarioRepository {
 }
 
 // In-memory fake implementation for development/demo
-class InMemoryScenarioRepository implements ScenarioRepository {
+export class InMemoryScenarioRepository implements ScenarioRepository {
   private scenarios: Scenario[] = [];
   private nextId = 1;
 
@@ -56,4 +58,4 @@ class InMemoryScenarioRepository implements ScenarioRepository {
 }
 
 export const scenarioRepository: ScenarioRepository =
-  new InMemoryScenarioRepository();
+  new ApiScenarioRepository();

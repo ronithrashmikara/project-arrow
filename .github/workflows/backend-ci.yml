@@ -42,3 +42,7 @@ jobs:
           DATABASE_URL: postgresql://test:test@localhost:5432/test
         run: |
           python -c "from app.main import app; print('Project Arrow API imported successfully')"
+
+      - name: Test GHG calculations
+        working-directory: backend
+        run: python -m unittest discover -s tests

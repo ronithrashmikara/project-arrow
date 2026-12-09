@@ -1,0 +1,44 @@
+import { Link } from 'react-router-dom'
+import { PageHeader, Panel, Status } from '../components/AdminUi'
+import { useResource } from '../lib/useResource'
+
+const resources = [
+  ['Registered hotels', '/hotels', '/admin/hotels'],
+  ['Emission factors', '/factors', '/factors'],
+  ['Peer groups', '/peer-groups', '/peer-groups'],
+  ['Audit events', '/audit', '/audit'],
+]
+
+function Metric({ label, to, path }) {
+  const { data, error, loading } = useResource(path)
+  return (
+    <Link className="panel metric" to={to}>
+      <span>{label}</span>
+      <strong>{loading ? '…' : error ? '—' : data.length}</strong>
+      <small>{error ? 'Unavailable' : 'View records'} <span aria-hidden="true">↗</span></small>
+    </Link>
+  )
+}
+
+export default function Dashboard() {
+  const health = useResource('/health')
+  const status = (key) => health.loading ? 'Checking…' : health.data?.[key] === 'ok' ? 'Online' : 'Unavailable'
+
+  return (
+    <>
+      <PageHeader title="Admin overview" description="Manage hotel records, emission factors, and peer groups.">
+        <button onClick={health.reload}>Refresh status</button>
+      </PageHeader>
+      <div className="metric-grid">
+        {resources.map(([label, to, path]) => <Metric key={path} label={label} to={to} path={path} />)}
+      </div>
+      <Panel title="System health">
+        <dl className="health-list">
+          {[['Backend API', 'status'], ['PostgreSQL database', 'database']].map(([label, key]) => (
+            <div key={key}><dt>{label}</dt><dd><Status warning={status(key) === 'Unavailable'}>{status(key)}</Status></dd></div>
+          ))}
+        </dl>
+      </Panel>
+    </>
+  )
+}

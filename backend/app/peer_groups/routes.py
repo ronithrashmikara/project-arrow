@@ -41,6 +41,7 @@ def match_peer_group(
     data: HotelPeerRequest
 ):
     group = find_peer_group(
+        get_active_peer_groups(),
         data.district,
         data.hotel_type,
         data.room_count

@@ -1,9 +1,11 @@
+from psycopg2.extras import RealDictCursor
+
 from app.common.database import get_connection
 
 
 def create_factor(data):
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """
@@ -56,7 +58,7 @@ def create_factor(data):
 
 def get_all_factors():
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """
@@ -76,7 +78,7 @@ def get_all_factors():
 
 def get_factor_by_id(factor_id: int):
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """
@@ -97,7 +99,7 @@ def get_factor_by_id(factor_id: int):
 
 def update_factor(factor_id: int, data):
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """
@@ -139,7 +141,7 @@ def update_factor(factor_id: int, data):
 
 def approve_factor(factor_id: int):
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """
@@ -164,7 +166,7 @@ def approve_factor(factor_id: int):
 
 def deactivate_factor(factor_id: int):
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """
@@ -190,7 +192,7 @@ def get_approved_factor_by_code(
     factor_code: str
 ):
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """

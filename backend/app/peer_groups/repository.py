@@ -1,9 +1,11 @@
+from psycopg2.extras import RealDictCursor
+
 from app.common.database import get_connection
 
 
 def create_peer_group(data):
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """
@@ -37,7 +39,7 @@ def create_peer_group(data):
 
 def get_active_peer_groups():
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """

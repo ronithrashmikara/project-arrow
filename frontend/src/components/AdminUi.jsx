@@ -1,0 +1,55 @@
+export function PageHeader({ title, description, children }) {
+  return (
+    <header className="page-header">
+      <div><h1>{title}</h1><p>{description}</p></div>
+      {children}
+    </header>
+  )
+}
+
+export function Panel({ title, children }) {
+  return <section className="panel"><h2>{title}</h2>{children}</section>
+}
+
+export function Status({ children, warning = false }) {
+  return <span className={warning ? 'status warning' : 'status'}>{children}</span>
+}
+
+export function DataTable({ resource, columns, empty }) {
+  if (resource.loading) return <p role="status">Loading…</p>
+  if (resource.error) {
+    return <div role="alert" className="error">{resource.error} <button onClick={resource.reload}>Retry</button></div>
+  }
+  if (!resource.data?.length) return <p className="empty">{empty}</p>
+  return (
+    <div className="table-scroll" tabIndex={0} role="region" aria-label="Data table">
+      <table>
+        <thead><tr>{columns.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}</tr></thead>
+        <tbody>
+          {resource.data.map((row) => (
+            <tr key={row.id}>
+              {columns.map(({ key, render }) => <td key={key}>{render ? render(row) : (row[key] ?? '—')}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export function FormFields({ fields, prefix }) {
+  return fields.map(({ name, label, choices, optional, inputMode, type, min, defaultValue }) => {
+    const id = `${prefix}-${name}`
+    return (
+      <label key={name} htmlFor={id}>{label}{optional && ' (optional)'}
+        {choices ? (
+          <select id={id} name={name} defaultValue={defaultValue}>
+            {choices.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+          </select>
+        ) : (
+          <input id={id} name={name} required={!optional} inputMode={inputMode} type={type} min={min} />
+        )}
+      </label>
+    )
+  })
+}

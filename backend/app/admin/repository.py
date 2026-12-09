@@ -1,9 +1,11 @@
+from psycopg2.extras import RealDictCursor
+
 from app.common.database import get_connection
 
 
 def create_hotel(data):
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """
@@ -37,7 +39,7 @@ def create_hotel(data):
 
 def get_all_hotels():
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """
@@ -55,12 +57,7 @@ def get_all_hotels():
     return rows
 
 
-def update_hotel_status(
-    hotel_id: int,
-    status: str
-):
-    conn = get_connection()
-    cur = conn.cursor()
+def update_hotel_status(cur, hotel_id: int, status: str):
 
     cur.execute(
         """
@@ -77,10 +74,4 @@ def update_hotel_status(
         )
     )
 
-    row = cur.fetchone()
-
-    conn.commit()
-    cur.close()
-    conn.close()
-
-    return row
+    return cur.fetchone()

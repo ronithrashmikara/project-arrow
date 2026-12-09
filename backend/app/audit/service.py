@@ -1,17 +1,15 @@
 from app.common.database import get_connection
-from psycopg2.extras import Json
+from psycopg2.extras import Json, RealDictCursor
 
 
 def create_audit_log(
+    cur,
     user_id,
     action: str,
     entity_type: str,
     entity_id=None,
     details=None
 ):
-    conn = get_connection()
-    cur = conn.cursor()
-
     cur.execute(
         """
         INSERT INTO audit_logs (
@@ -37,18 +35,12 @@ def create_audit_log(
         )
     )
 
-    row = cur.fetchone()
-
-    conn.commit()
-    cur.close()
-    conn.close()
-
-    return row
+    return cur.fetchone()
 
 
 def get_audit_logs():
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
         """

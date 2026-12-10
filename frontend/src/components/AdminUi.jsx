@@ -37,19 +37,30 @@ export function DataTable({ resource, columns, empty }) {
   )
 }
 
-export function FormFields({ fields, prefix }) {
-  return fields.map(({ name, label, choices, optional, inputMode, type, min, defaultValue }) => {
+export function FormFields({ fields, prefix, initialValues = {} }) {
+  return fields.map(({ name, label, choices, optional, inputMode, type, min, defaultValue, readOnly }) => {
     const id = `${prefix}-${name}`
     return (
       <label key={name} htmlFor={id}>{label}{optional && ' (optional)'}
         {choices ? (
-          <select id={id} name={name} defaultValue={defaultValue}>
+          <select id={id} name={name} defaultValue={initialValues[name] ?? defaultValue}>
             {choices.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
           </select>
         ) : (
-          <input id={id} name={name} required={!optional} inputMode={inputMode} type={type} min={min} />
+          <input id={id} name={name} required={!optional} inputMode={inputMode} type={type} min={min} readOnly={readOnly} defaultValue={initialValues[name] ?? defaultValue} />
         )}
       </label>
     )
   })
+}
+
+
+export function RecordDetails({ fields }) {
+  return (
+    <dl className="record-details">
+      {fields.map(([label, value]) => (
+        <div key={label}><dt>{label}</dt><dd>{value ?? '—'}</dd></div>
+      ))}
+    </dl>
+  )
 }

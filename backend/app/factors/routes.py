@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException
+from psycopg2.errors import UniqueViolation
 
 from app.factors.schemas import (
     FactorCreate,
@@ -23,7 +24,12 @@ router = APIRouter(
 
 @router.post("")
 def add_factor(factor: FactorCreate):
-    return create_factor(factor)
+    try:
+        return create_factor(factor)
+    except UniqueViolation as error:
+        raise HTTPException(
+            status_code=409, detail="This factor code and version already exist. Refresh the library and try the next version."
+        ) from error
 
 
 @router.get("")
@@ -49,10 +55,10 @@ def edit_factor(
     factor_id: int,
     factor: FactorUpdate
 ):
-    updated = update_factor(
-        factor_id,
-        factor
-    )
+    try:
+        updated = update_factor(factor_id, factor)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
     if not updated:
         raise HTTPException(

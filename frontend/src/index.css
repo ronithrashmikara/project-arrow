@@ -90,3 +90,19 @@ form p { margin: 12px 0 0; }
   .page-header { align-items: start; flex-direction: column; }
   .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.filters { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.filters label { display: grid; gap: 5px; min-width: min(190px, 100%); color: var(--soft-sea-glass); font-size: 13px; }
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.row-actions button { white-space: nowrap; }
+.record-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 14px; margin: 0; }
+.record-details dt { color: var(--soft-sea-glass); font-size: 13px; }
+.record-details dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+.cancel-action, .match-result { margin-top: 14px; }
+.checkbox-filter { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.checkbox-filter input { min-height: 0; width: 18px; height: 18px; accent-color: var(--electric-emerald); }
+.audit-payload { overflow: auto; background: var(--midnight-jungle); border: 1px solid var(--mountain-teal); border-radius: 10px; padding: 12px; margin-top: 14px; }
+
+@media (max-width: 480px) {
+  .filters label { width: 100%; }
+}

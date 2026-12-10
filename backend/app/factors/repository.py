@@ -1,59 +1,54 @@
+from contextlib import closing
+
+from psycopg2 import sql
 from psycopg2.extras import RealDictCursor
 
 from app.common.database import get_connection
 
 
 def create_factor(data):
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-
-    cur.execute(
-        """
-        INSERT INTO emission_factors (
-            factor_code,
-            factor_name,
-            scope,
-            category,
-            activity_unit,
-            factor_unit,
-            factor_value,
-            source_name,
-            source_reference,
-            version,
-            valid_from,
-            valid_to,
-            status
-        )
-        VALUES (
-            %s, %s, %s, %s, %s, %s, %s,
-            %s, %s, %s, %s, %s, %s
-        )
-        RETURNING *
-        """,
-        (
-            data.factor_code,
-            data.factor_name,
-            data.scope,
-            data.category,
-            data.activity_unit,
-            data.factor_unit,
-            data.factor_value,
-            data.source_name,
-            data.source_reference,
-            data.version,
-            data.valid_from,
-            data.valid_to,
-            data.status
-        )
-    )
-
-    row = cur.fetchone()
-
-    conn.commit()
-    cur.close()
-    conn.close()
-
-    return row
+    with closing(get_connection()) as conn:
+        with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                """
+                INSERT INTO emission_factors (
+                    factor_code,
+                    factor_name,
+                    scope,
+                    category,
+                    activity_unit,
+                    factor_unit,
+                    factor_value,
+                    source_name,
+                    source_reference,
+                    version,
+                    valid_from,
+                    valid_to,
+                    status
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s
+                )
+                RETURNING *
+                """,
+                (
+                    data.factor_code,
+                    data.factor_name,
+                    data.scope,
+                    data.category,
+                    data.activity_unit,
+                    data.factor_unit,
+                    data.factor_value,
+                    data.source_name,
+                    data.source_reference,
+                    data.version,
+                    data.valid_from,
+                    data.valid_to,
+                    data.status
+                )
+            )
+            return cur.fetchone()
 
 
 def get_all_factors():
@@ -98,45 +93,36 @@ def get_factor_by_id(factor_id: int):
 
 
 def update_factor(factor_id: int, data):
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
+    nullable = {"source_reference", "valid_from", "valid_to"}
+    changes = {
+        key: value for key, value in data.model_dump(exclude_unset=True).items()
+        if value is not None or key in nullable
+    }
+    with closing(get_connection()) as conn:
+        with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                "SELECT * FROM emission_factors WHERE id = %s FOR UPDATE",
+                (factor_id,),
+            )
+            current = cur.fetchone()
+            if current is None:
+                return None
+            if current["status"] != "DRAFT":
+                raise ValueError("Only draft factors can be edited. Create a new version.")
+            updated = {**current, **changes}
+            if updated["valid_from"] and updated["valid_to"] and updated["valid_from"] > updated["valid_to"]:
+                raise ValueError("Valid from must be on or before valid to.")
+            if not changes:
+                return current
 
-    cur.execute(
-        """
-        UPDATE emission_factors
-        SET
-            factor_name = COALESCE(%s, factor_name),
-            category = COALESCE(%s, category),
-            factor_value = COALESCE(%s, factor_value),
-            source_name = COALESCE(%s, source_name),
-            source_reference = COALESCE(%s, source_reference),
-            valid_from = COALESCE(%s, valid_from),
-            valid_to = COALESCE(%s, valid_to),
-            status = COALESCE(%s, status),
-            updated_at = NOW()
-        WHERE id = %s
-        RETURNING *
-        """,
-        (
-            data.factor_name,
-            data.category,
-            data.factor_value,
-            data.source_name,
-            data.source_reference,
-            data.valid_from,
-            data.valid_to,
-            data.status,
-            factor_id
-        )
-    )
-
-    row = cur.fetchone()
-
-    conn.commit()
-    cur.close()
-    conn.close()
-
-    return row
+            assignments = sql.SQL(", ").join(
+                sql.SQL("{} = %s").format(sql.Identifier(field)) for field in changes
+            )
+            statement = sql.SQL(
+                "UPDATE emission_factors SET {}, updated_at = NOW() WHERE id = %s RETURNING *"
+            ).format(assignments)
+            cur.execute(statement, (*changes.values(), factor_id))
+            return cur.fetchone()
 
 
 def approve_factor(factor_id: int):

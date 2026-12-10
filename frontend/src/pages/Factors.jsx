@@ -1,24 +1,42 @@
 import { useState } from 'react'
-import { DataTable, PageHeader, Panel, Status } from '../components/AdminUi'
+import { DataTable, PageHeader, Panel, RecordDetails, Status } from '../components/AdminUi'
 import CreateForm from '../components/CreateForm'
 import { request } from '../lib/api'
 import { useResource } from '../lib/useResource'
 
 const path = '/factors'
-const fields = [
-  { name: 'factor_code', label: 'Factor code' },
+const metadataFields = [
   { name: 'factor_name', label: 'Factor name' },
-  { name: 'scope', label: 'Scope', defaultValue: '2', choices: [['1', '1 · Direct'], ['2', '2 · Purchased energy'], ['3', '3 · Indirect']] },
   { name: 'category', label: 'Category' },
-  { name: 'activity_unit', label: 'Activity unit' },
-  { name: 'factor_unit', label: 'Factor unit' },
   { name: 'factor_value', label: 'Factor value', inputMode: 'decimal' },
   { name: 'source_name', label: 'Source name' },
+  { name: 'source_reference', label: 'Source reference', optional: true },
+  { name: 'valid_from', label: 'Valid from', type: 'date', optional: true },
+  { name: 'valid_to', label: 'Valid to', type: 'date', optional: true },
+]
+const newFields = [
+  { name: 'factor_code', label: 'Factor code' },
+  { name: 'scope', label: 'Scope', defaultValue: '2', choices: [['1', '1 · Direct'], ['2', '2 · Purchased energy'], ['3', '3 · Indirect']] },
+  { name: 'activity_unit', label: 'Activity unit' },
+  { name: 'factor_unit', label: 'Factor unit' },
   { name: 'version', label: 'Version', type: 'number', min: 1, optional: true },
+  ...metadataFields,
 ]
 
 function factorPayload(data) {
-  return { ...data, scope: Number(data.scope), version: Number(data.version || 1) }
+  const cleaned = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value.trim()]))
+  for (const name of ['source_reference', 'valid_from', 'valid_to']) {
+    cleaned[name] ||= null
+  }
+  if (cleaned.valid_from && cleaned.valid_to && cleaned.valid_from > cleaned.valid_to) {
+    throw new Error('Valid from must be on or before valid to.')
+  }
+  return cleaned
+}
+
+function newFactorPayload(data) {
+  const cleaned = factorPayload(data)
+  return { ...cleaned, scope: Number(cleaned.scope), version: Number(cleaned.version || 1) }
 }
 
 function displayDecimal(value) {
@@ -39,7 +57,8 @@ function Calculation({ factors }) {
     setError('')
     setPending(true)
     try {
-      const body = Object.fromEntries(new FormData(event.currentTarget))
+      const { activity_value, activity_unit, factor_code } = Object.fromEntries(new FormData(event.currentTarget))
+      const body = { activity_value: activity_value.trim(), activity_unit: activity_unit.trim(), factor_code }
       setResult(await request('/ghg/calculate', { method: 'POST', body }))
     } catch (failure) {
       setError(failure.message)
@@ -56,7 +75,7 @@ function Calculation({ factors }) {
             <label>Activity value<input name="activity_value" inputMode="decimal" required /></label>
             <label>Activity unit<input name="activity_unit" placeholder="kWh" required /></label>
             <label>Approved factor
-              <select name="factor_code">{codes.map((code) => <option key={code}>{code}</option>)}</select>
+              <select name="factor_code">{codes.map((code) => <option value={code} key={code}>{code}</option>)}</select>
             </label>
           </div>
           <button className="primary" disabled={pending}>{pending ? 'Calculating…' : 'Calculate emissions'}</button>
@@ -72,22 +91,59 @@ function Calculation({ factors }) {
   )
 }
 
+function FactorDetails({ factor }) {
+  return (
+    <RecordDetails fields={[
+      ['Factor', `${factor.factor_code} v${factor.version}`],
+      ['Source', factor.source_name],
+      ['Reference', factor.source_reference],
+      ['Scope', factor.scope],
+      ['Category', factor.category],
+      ['Activity unit', factor.activity_unit],
+      ['Valid from', factor.valid_from],
+      ['Valid to', factor.valid_to],
+    ]} />
+  )
+}
+
 export default function Factors() {
   const factors = useResource(path)
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState('')
+  const [selectedId, setSelectedId] = useState(null)
+  const [editor, setEditor] = useState(null)
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState(false)
+  const rows = factors.data ?? []
+  const selection = rows.find((row) => row.id === selectedId)
+  const filtered = rows.filter((row) =>
+    (!status || row.status === status)
+    && [row.factor_code, row.factor_name, row.category].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())),
+  )
 
-  async function changeStatus(id, action) {
+  async function changeStatus(row, action) {
     setPending(true)
     setMessage('')
     try {
-      await request(`${path}/${id}/${action}`, { method: 'PATCH' })
+      await request(`${path}/${row.id}/${action}`, { method: 'PATCH' })
+      if (editor?.factor.id === row.id) setEditor(null)
       factors.reload()
     } catch (error) {
       setMessage(error.message)
     } finally {
       setPending(false)
     }
+  }
+
+  function openEditor(mode, factor) {
+    setSelectedId(factor.id)
+    setEditor({ mode, factor })
+  }
+
+  function saveFactor(factor) {
+    setEditor(null)
+    setSelectedId(factor.id)
+    factors.reload()
   }
 
   const columns = [
@@ -98,32 +154,64 @@ export default function Factors() {
     { key: 'status', label: 'Status', render: (row) => <Status warning={row.status !== 'APPROVED'}>{row.status}</Status> },
     {
       key: 'actions',
-      label: 'Action',
-      render: (row) => {
-        if (row.status === 'INACTIVE') return '—'
-        const approved = row.status === 'APPROVED'
-        const action = approved ? 'Deactivate' : 'Approve'
-        return (
-          <button disabled={pending} aria-label={`${action} ${row.factor_code} version ${row.version}`}
-            onClick={() => changeStatus(row.id, action.toLowerCase())}>
-            {action}
-          </button>
-        )
-      },
+      label: 'Actions',
+      render: (row) => (
+        <div className="row-actions">
+          <button onClick={() => { setSelectedId(row.id); setEditor(null) }}>Details</button>
+          {row.status === 'DRAFT' && <button onClick={() => openEditor('edit', row)}>Edit draft</button>}
+          {row.status === 'DRAFT' && (
+            <button disabled={pending} aria-label={`Approve ${row.factor_code} version ${row.version}`}
+              onClick={() => changeStatus(row, 'approve')}>Approve</button>
+          )}
+          {row.status === 'APPROVED' && (
+            <button disabled={pending} onClick={() => changeStatus(row, 'deactivate')}>Deactivate</button>
+          )}
+          {row.status !== 'DRAFT' && <button onClick={() => openEditor('version', row)}>New version</button>}
+        </div>
+      ),
     },
   ]
+
+  const nextVersion = editor?.mode === 'version' ? Math.max(...rows
+    .filter((row) => row.factor_code === editor.factor.factor_code).map((row) => row.version), editor.factor.version) + 1 : null
+  const versionFields = newFields.map((field) => field.name === 'factor_code' ? { ...field, readOnly: true } : field)
 
   return (
     <>
       <PageHeader title="Emission factors" description="Manage the approved factors used by the GHG engine." />
       <Panel title="Factor library">
+        <div className="filters">
+          <label>Search factors<input value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+          <label>Factor status
+            <select value={status} onChange={(event) => setStatus(event.target.value)}>
+              <option value="">All statuses</option><option>DRAFT</option><option>APPROVED</option><option>INACTIVE</option>
+            </select>
+          </label>
+        </div>
         {message && <p className="error" role="alert">{message}</p>}
-        <DataTable resource={factors} columns={columns} empty="No emission factors have been added." />
+        <DataTable resource={{ ...factors, data: filtered }} columns={columns}
+          empty={rows.length ? 'No factors match the filters.' : 'No emission factors have been added.'} />
       </Panel>
+      {selection && <Panel title="Factor details"><FactorDetails factor={selection} /></Panel>}
+      {editor?.mode === 'edit' && (
+        <Panel title="Edit draft factor">
+          <CreateForm key={editor.factor.id} fields={metadataFields} path={`${path}/${editor.factor.id}`} method="PATCH"
+            prefix="edit-factor" label="Save changes" transform={factorPayload} initialValues={editor.factor} onCreated={saveFactor} />
+          <button className="cancel-action" onClick={() => setEditor(null)}>Cancel edit</button>
+        </Panel>
+      )}
+      {editor?.mode === 'version' && (
+        <Panel title="Create a new factor version">
+          <CreateForm key={editor.factor.id} fields={versionFields} path={path}
+            prefix="version-factor" label="Save new version as draft" transform={newFactorPayload}
+            initialValues={{ ...editor.factor, factor_code: editor.factor.factor_code.trim(), version: nextVersion }} onCreated={saveFactor} />
+          <button className="cancel-action" onClick={() => setEditor(null)}>Cancel new version</button>
+        </Panel>
+      )}
       <Panel title="Add a draft factor">
-        <CreateForm fields={fields} path={path} prefix="factor" label="Save draft" transform={factorPayload} onCreated={factors.reload} />
+        <CreateForm fields={newFields} path={path} prefix="factor" label="Save draft" transform={newFactorPayload} onCreated={saveFactor} />
       </Panel>
-      <Calculation factors={factors.data ?? []} />
+      <Calculation factors={rows} />
     </>
   )
 }

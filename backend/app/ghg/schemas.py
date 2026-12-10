@@ -1,9 +1,11 @@
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class EmissionCalculationRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     activity_value: Decimal
     activity_unit: str = Field(min_length=1)
     factor_code: str = Field(min_length=1)

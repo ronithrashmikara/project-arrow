@@ -16,5 +16,11 @@ export function useResource(path) {
     return () => controller.abort()
   }, [path, revision])
 
-  return { ...current, loading: !current, reload: () => setRevision((value) => value + 1) }
+  const previousData = !current && result?.path === path ? result.data : undefined
+  return {
+    data: previousData,
+    ...current,
+    loading: !current,
+    reload: () => setRevision((value) => value + 1),
+  }
 }

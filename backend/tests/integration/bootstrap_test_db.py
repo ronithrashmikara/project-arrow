@@ -6,7 +6,7 @@ from pathlib import Path
 import psycopg2
 
 BASE = Path(__file__).resolve().parents[2]
-MIGRATIONS = ("020_factor_versions.sql", "030_registration_audit.sql", "040_access_management.sql")
+MIGRATIONS = ("020_factor_versions.sql", "030_registration_audit.sql", "040_access_management.sql", "050_admin_security.sql")
 
 
 def main():
@@ -27,6 +27,11 @@ def main():
             if actual_database != database or existing is not None:
                 raise SystemExit("The test database must be empty.")
             cursor.execute(Path(__file__).with_name("schema_fixture.sql").read_text(encoding="utf-8"))
+            # Reproduce the permissive factor policy in the original database dump.
+            cursor.execute("""
+                CREATE POLICY "Users can view approved factors"
+                ON public.emission_factors FOR SELECT USING (status = 'APPROVED');
+            """)
             for migration in MIGRATIONS:
                 cursor.execute((BASE / "sql" / migration).read_text(encoding="utf-8"))
             # The test role has no ownership of public tables, so its reads and writes exercise RLS.
@@ -42,7 +47,7 @@ def main():
                 GRANT SELECT ON public.audit_logs TO arrow_test_api;
                 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO arrow_test_api;
             """)
-    print("Synthetic Admin test schema and three migrations installed.")
+    print("Synthetic Admin test schema and four migrations installed.")
 
 
 if __name__ == "__main__":

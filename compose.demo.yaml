@@ -13,6 +13,7 @@ services:
       - ./backend/sql/020_factor_versions.sql:/docker-entrypoint-initdb.d/020_factors.sql:ro
       - ./backend/sql/030_registration_audit.sql:/docker-entrypoint-initdb.d/030_registration_audit.sql:ro
       - ./backend/sql/040_access_management.sql:/docker-entrypoint-initdb.d/040_access_management.sql:ro
+      - ./backend/sql/050_admin_security.sql:/docker-entrypoint-initdb.d/050_admin_security.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U arrow_demo -d arrow_demo"]
       interval: 5s

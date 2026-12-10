@@ -149,7 +149,8 @@ CREATE POLICY
 ON emission_factors
 FOR SELECT
 USING (
-    status = 'APPROVED'
+    public.current_app_user_id() IS NOT NULL
+    AND status = 'APPROVED'
 );
 
 

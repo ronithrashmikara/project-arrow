@@ -57,3 +57,23 @@ python ops/load_test.py --users 10 --rounds 5
 ```
 
 Run that command against the dedicated local test API with the existing integration test environment variables. The script requires an `arrow_test_*` database name and `ARROW_TEST_DATABASE=1`.
+
+## Admin authorization regression tests
+
+Apply `backend/sql/050_admin_security.sql` after migration 040 to existing
+Admin databases. For a fresh local Docker demo it is applied at initialization.
+For an already-initialized demo, run it from the repository root without
+recreating the database volume (PowerShell):
+
+```powershell
+Get-Content -Raw .\backend\sql\050_admin_security.sql | docker compose --env-file .env.docker -f compose.demo.yaml exec -T database psql -v ON_ERROR_STOP=1 -U arrow_demo -d arrow_demo
+```
+
+The integration suite tests the six roles against Admin endpoints, active-role
+checks, MFA assurance, approved-factor calculations, and direct reads/writes
+using a non-owner PostgreSQL test role. The fixture includes the legacy
+approved-factor policy so the migration is covered by regression tests.
+Bearer identity responses are simulated; this is not a live Supabase login or
+a complete OWASP assessment. Other modules' tenant-specific APIs require their
+own access rules and integration tests. Never run the synthetic test bootstrap
+against the shared or production database.

@@ -57,3 +57,26 @@ class AccessTests(unittest.TestCase):
             with self.subTest(role=role), self.assertRaises(ValidationError):
                 UserRoleCreate(user_id=ADMIN, role=role, hotel_id=hotel_id)
         self.assertEqual(UserRoleCreate(user_id=ADMIN, role="OWNER", hotel_id=1).hotel_id, 1)
+
+    def test_unavailable_identity_service_fails_closed(self):
+        with patch("app.auth.authentication.supabase_settings", return_value=("https://test.example", "key")), patch(
+            "app.auth.authentication.httpx.get", side_effect=httpx.ConnectError("Synthetic outage")
+        ):
+            with self.assertRaises(HTTPException) as error:
+                validate_access_token("test")
+            self.assertEqual(error.exception.status_code, 503)
+
+    def test_provider_identity_mismatch_and_wrong_token_role(self):
+        for sub, role in [("20000000-0000-0000-0000-000000000002", "authenticated"), (ADMIN, "service_role")]:
+            payload = base64.urlsafe_b64encode(json.dumps({"sub": sub, "role": role, "aal": "aal2"}).encode()).decode().rstrip("=")
+            with self.subTest(sub=sub, role=role), patch(
+                "app.auth.authentication.supabase_settings", return_value=("https://test.example", "key")
+            ), patch("app.auth.authentication.httpx.get", return_value=httpx.Response(200, json={"id": ADMIN})):
+                with self.assertRaises(HTTPException) as error:
+                    validate_access_token(f"header.{payload}.signature")
+                self.assertEqual(error.exception.status_code, 401)
+
+    def test_prototype_blocks_remote_client(self):
+        with patch("app.auth.middleware.auth_mode", return_value="prototype"):
+            client = TestClient(app, client=("192.0.2.1", 12345))
+            self.assertEqual(client.get("/admin/hotels").status_code, 403)

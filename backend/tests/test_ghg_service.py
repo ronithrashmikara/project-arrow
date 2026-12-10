@@ -79,3 +79,18 @@ class EmissionsServiceTests(unittest.TestCase):
     def test_requires_an_approved_factor(self):
         with self.assertRaises(FactorNotFound):
             EmissionsService(lambda code, reporting_date, version: None).calculate(self.request())
+
+    def test_energy_and_mass_unit_pairs(self):
+        from app.ghg.units import convert_to_base_unit
+
+        for value, source, target, expected in (
+            ("1", "MWh", "kWh", "1000"),
+            ("1", "GJ", "MJ", "1000"),
+            ("500", "kg", "tonne", "0.5"),
+            ("2", "metric tonnes", "kg", "2000"),
+            ("1", "tonne", "g", "1000000"),
+            ("1000", "Wh", "kWh", "1"),
+            ("1000", "ml", "litre", "1"),
+        ):
+            with self.subTest(source=source, target=target):
+                self.assertEqual(convert_to_base_unit(Decimal(value), source, target), Decimal(expected))

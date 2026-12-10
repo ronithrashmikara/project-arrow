@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { DataTable, PageHeader, Panel, RecordDetails, Status } from '../components/AdminUi'
 import CreateForm from '../components/CreateForm'
+import ReferenceFactors from '../components/ReferenceFactors'
 import { request } from '../lib/api'
 import { useResource } from '../lib/useResource'
 
@@ -317,6 +318,7 @@ export default function Factors() {
           <button className="cancel-action" onClick={() => setEditor(null)}>Cancel new version</button>
         </Panel>
       )}
+      <ReferenceFactors factors={rows} onImported={saveFactor} />
       <Panel title="Add a draft factor">
         <CreateForm fields={newFields} path={path} prefix="factor" label="Save draft" transform={newFactorPayload} onCreated={saveFactor} />
       </Panel>

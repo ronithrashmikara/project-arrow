@@ -104,3 +104,15 @@ test('dashboard shows database health and API monitoring', async ({ page }) => {
   await page.getByRole('button', { name: 'Refresh status' }).click()
   await expect(monitoring.getByText('Server errors (5xx)')).toBeVisible()
 })
+
+test('reference catalog imports a reviewed historical factor as a draft', async ({ page }) => {
+  await page.goto('/factors')
+  const catalog = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Source-backed reference catalog' }) })
+  const row = catalog.getByRole('row').filter({ hasText: 'Sri Lanka grid 2023 (CO2 only)' })
+  await expect(row).toContainText('0.4242')
+  await row.getByRole('button', { name: 'Import draft' }).click()
+  await expect(row.getByText('In library')).toBeVisible()
+  const library = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Factor library' }) })
+  const imported = library.getByRole('row').filter({ hasText: 'Sri Lanka grid 2023 (CO2 only)' })
+  await expect(imported).toContainText('DRAFT')
+})

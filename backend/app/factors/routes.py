@@ -6,6 +6,8 @@ from app.factors.schemas import (
     FactorUpdate
 )
 
+from app.factors.reference_catalog import get_reference_catalog
+
 from app.factors.repository import (
     create_factor,
     get_all_factors,
@@ -35,6 +37,11 @@ def add_factor(factor: FactorCreate):
 @router.get("")
 def list_factors():
     return get_all_factors()
+
+
+@router.get("/reference-catalog", response_model=list[FactorCreate])
+def reference_catalog():
+    return get_reference_catalog()
 
 
 @router.get("/{factor_id}")

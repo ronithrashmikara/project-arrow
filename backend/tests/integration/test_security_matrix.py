@@ -76,7 +76,7 @@ class SecurityMatrixTests(unittest.TestCase):
         return {"Authorization": f"Bearer {role}"}
 
     def test_six_role_read_matrix_and_session(self):
-        paths = ("/admin/hotels", "/admin/users", "/admin/reminders", "/factors",
+        paths = ("/admin/hotels", "/admin/users", "/admin/reminders", "/factors", "/factors/reference-catalog",
                  f"/factors/{self.factors['DRAFT']}", "/peer-groups", "/audit", "/audit/page", "/ops/metrics")
         for role in ROLES:
             headers = self.headers(role)

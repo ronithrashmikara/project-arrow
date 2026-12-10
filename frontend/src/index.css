@@ -106,3 +106,17 @@ form p { margin: 12px 0 0; }
 @media (max-width: 480px) {
   .filters label { width: 100%; }
 }
+
+.calculation-result { margin-top: 16px; }
+.calculation-result .record-details { margin-top: 12px; }
+
+.reminder-link { color: var(--luminous-mint); text-decoration: underline; text-underline-offset: 3px; }
+
+.auth-screen { width: min(560px, calc(100% - 32px)); margin: 64px auto; }
+.auth-screen > h1 { margin-bottom: 20px; }
+.auth-screen > button { margin-top: 16px; }
+.auth-fields { display: grid; gap: 12px; }
+.mfa-enrollment img { display: block; margin: 12px 0; background: white; border-radius: 8px; padding: 8px; }
+.mfa-enrollment details { margin-bottom: 16px; overflow-wrap: anywhere; }
+.session-bar { display: flex; justify-content: flex-end; gap: 12px; align-items: center; padding: 8px 16px; background: var(--deep-forest); }
+.session-bar span { color: var(--soft-sea-glass); font-size: 13px; }

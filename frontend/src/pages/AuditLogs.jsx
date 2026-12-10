@@ -47,7 +47,7 @@ export default function AuditLogs() {
         <Panel title="Event details">
           <RecordDetails fields={[['Event ID', selected.id], ['Action', selected.action],
             ['Recorded at', formatDate(selected.created_at)], ['Entity', selected.entity_type], ['Record ID', selected.entity_id],
-            ['User ID', selected.user_id]]} />
+            ['User ID', selected.user_id ?? 'Unattributed local action']]} />
           {selected.details && <pre className="audit-payload">{JSON.stringify(selected.details, null, 2)}</pre>}
           <button className="cancel-action" onClick={() => setSelectedId(null)}>Close event details</button>
         </Panel>

@@ -75,3 +75,26 @@ def update_hotel_status(cur, hotel_id: int, status: str):
     )
 
     return cur.fetchone()
+
+
+def lock_hotel(cursor, hotel_id: int):
+    cursor.execute("SELECT * FROM hotels WHERE id = %s FOR UPDATE", (hotel_id,))
+    return cursor.fetchone()
+
+
+def update_registration_verification(cursor, hotel_id: int, data):
+    cursor.execute(
+        """
+        UPDATE hotels
+        SET registration_number = COALESCE(%s, registration_number),
+            registration_verification_status = %s,
+            registration_verification_reference = %s,
+            registration_checked_at = NOW(),
+            registration_valid_to = %s,
+            updated_at = NOW()
+        WHERE id = %s
+        RETURNING *
+        """,
+        (data.registration_number or None, data.status, data.reference, data.valid_to if data.status == "VERIFIED" else None, hotel_id),
+    )
+    return cursor.fetchone()

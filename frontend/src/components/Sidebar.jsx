@@ -3,9 +3,11 @@ import { NavLink } from 'react-router-dom'
 const links = [
   ['Overview', '/'],
   ['Hotels', '/hotels'],
+  ['Users & roles', '/users'],
   ['Emission factors', '/factors'],
   ['Peer groups', '/peer-groups'],
   ['Audit logs', '/audit'],
+  ['Reminders', '/reminders'],
 ]
 
 export default function Sidebar() {

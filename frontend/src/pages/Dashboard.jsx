@@ -22,12 +22,13 @@ function Metric({ label, to, path }) {
 
 export default function Dashboard() {
   const health = useResource('/health')
+  const monitoring = useResource('/ops/metrics')
   const status = (key) => health.loading ? 'Checking…' : health.data?.[key] === 'ok' ? 'Online' : 'Unavailable'
 
   return (
     <>
       <PageHeader title="Admin overview" description="Manage hotel records, emission factors, and peer groups.">
-        <button onClick={health.reload}>Refresh status</button>
+        <button onClick={() => { health.reload(); monitoring.reload() }}>Refresh status</button>
       </PageHeader>
       <div className="metric-grid">
         {resources.map(([label, to, path]) => <Metric key={path} label={label} to={to} path={path} />)}
@@ -38,6 +39,22 @@ export default function Dashboard() {
             <div key={key}><dt>{label}</dt><dd><Status warning={status(key) === 'Unavailable'}>{status(key)}</Status></dd></div>
           ))}
         </dl>
+      </Panel>
+      <Panel title="API monitoring">
+        {monitoring.loading ? <p role="status">Loading metrics…</p>
+          : monitoring.error ? <p className="error" role="alert">{monitoring.error}</p>
+          : (
+            <dl className="health-list">
+              {[
+                ['Requests since restart', monitoring.data.requests],
+                ['Client errors (4xx)', monitoring.data.client_errors],
+                ['Server errors (5xx)', monitoring.data.server_errors],
+                ['p95 response time (recent requests)', monitoring.data.p95_response_ms === null ? '—' : `${monitoring.data.p95_response_ms} ms`],
+                ['Recent response samples', monitoring.data.sample_count],
+                ['Uptime', `${monitoring.data.uptime_seconds} s`],
+              ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+            </dl>
+          )}
       </Panel>
     </>
   )

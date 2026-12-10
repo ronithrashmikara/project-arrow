@@ -13,3 +13,5 @@ __pycache__/
 
 backups/*.sql
 backups/*.dump
+.env.docker
+.env.deploy

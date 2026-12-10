@@ -44,12 +44,67 @@ function displayDecimal(value) {
   return text.includes('.') && !/[eE]/.test(text) ? text.replace(/0+$/, '').replace(/\.$/, '') : text
 }
 
+const historyKey = 'arrow-admin-test-calculations-v1'
+
+function readHistory() {
+  try {
+    const entries = JSON.parse(sessionStorage.getItem(historyKey) || '[]')
+    return Array.isArray(entries) ? entries.slice(0, 20) : []
+  } catch {
+    return []
+  }
+}
+
+function downloadTrace(result) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `arrow-${result.factor_code.replace(/[^a-z0-9_-]/gi, '_')}-v${result.factor_version}-${result.reporting_date}.json`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 function Calculation({ factors }) {
   const approved = factors.filter((factor) => factor.status === 'APPROVED')
   const codes = [...new Set(approved.map((factor) => factor.factor_code))]
+  const [inputs, setInputs] = useState({ activity_value: '', activity_unit: '', factor_code: '', reporting_date: '', factor_version: '' })
   const [result, setResult] = useState(null)
+  const [history, setHistory] = useState(readHistory)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
+  const factorCode = inputs.factor_code || codes[0] || ''
+  const versions = approved.filter((factor) => factor.factor_code === factorCode)
+    .sort((left, right) => right.version - left.version)
+  const factorVersion = inputs.factor_version
+  const codeAvailable = codes.includes(factorCode)
+  const versionAvailable = !factorVersion || versions.some((factor) => String(factor.version) === factorVersion)
+
+  function updateInput(event) {
+    const { name, value } = event.target
+    setInputs((previous) => ({ ...previous, factor_code: factorCode, [name]: value, ...(name === 'factor_code' ? { factor_version: '' } : {}) }))
+    setResult(null)
+  }
+
+  function updateHistory(entries) {
+    setHistory(entries)
+    try {
+      sessionStorage.setItem(historyKey, JSON.stringify(entries))
+    } catch {
+      // Keep history in memory when browser storage is unavailable.
+    }
+  }
+
+  function loadInputs(entry) {
+    setInputs({
+      activity_value: String(entry.activity_value),
+      activity_unit: entry.input_activity_unit,
+      factor_code: entry.factor_code,
+      reporting_date: entry.reporting_date,
+      factor_version: String(entry.factor_version),
+    })
+    setResult(null)
+    setError('')
+  }
 
   async function calculate(event) {
     event.preventDefault()
@@ -57,9 +112,12 @@ function Calculation({ factors }) {
     setError('')
     setPending(true)
     try {
-      const { activity_value, activity_unit, factor_code } = Object.fromEntries(new FormData(event.currentTarget))
-      const body = { activity_value: activity_value.trim(), activity_unit: activity_unit.trim(), factor_code }
-      setResult(await request('/ghg/calculate', { method: 'POST', body }))
+      const body = { activity_value: inputs.activity_value.trim(), activity_unit: inputs.activity_unit.trim(), factor_code: factorCode }
+      if (inputs.reporting_date) body.reporting_date = inputs.reporting_date
+      if (factorVersion) body.factor_version = Number(factorVersion)
+      const calculation = await request('/ghg/calculate', { method: 'POST', body })
+      setResult(calculation)
+      updateHistory([{ ...calculation, calculated_at: new Date().toISOString() }, ...history].slice(0, 20))
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -68,26 +126,77 @@ function Calculation({ factors }) {
   }
 
   return (
-    <Panel title="Test a calculation">
-      {codes.length ? (
-        <form onSubmit={calculate}>
-          <div className="form-grid">
-            <label>Activity value<input name="activity_value" inputMode="decimal" required /></label>
-            <label>Activity unit<input name="activity_unit" placeholder="kWh" required /></label>
-            <label>Approved factor
-              <select name="factor_code">{codes.map((code) => <option value={code} key={code}>{code}</option>)}</select>
-            </label>
-          </div>
-          <button className="primary" disabled={pending}>{pending ? 'Calculating…' : 'Calculate emissions'}</button>
-          {error && <p className="error" role="alert">{error}</p>}
-          {result && (
+    <>
+      <Panel title="Test a calculation">
+        {(codes.length > 0 || factorCode) ? (
+          <form onSubmit={calculate}>
+            <div className="form-grid">
+              <label>Activity value<input name="activity_value" inputMode="decimal" value={inputs.activity_value} onChange={updateInput} disabled={pending} required /></label>
+              <label>Activity unit<input name="activity_unit" placeholder="kWh" value={inputs.activity_unit} onChange={updateInput} disabled={pending} required /></label>
+              <label>Approved factor
+                <select name="factor_code" value={factorCode} onChange={updateInput} disabled={pending}>
+                  {!codeAvailable && <option value={factorCode}>{factorCode} (unavailable)</option>}
+                  {codes.map((code) => <option value={code} key={code}>{code}</option>)}
+                </select>
+              </label>
+              <label>Reporting date (today if blank)
+                <input name="reporting_date" type="date" value={inputs.reporting_date} onChange={updateInput} disabled={pending} />
+              </label>
+              <label>Factor version
+                <select name="factor_version" value={factorVersion} onChange={updateInput} disabled={pending}>
+                  <option value="">Latest valid version</option>
+                  {!versionAvailable && <option value={factorVersion}>v{factorVersion} (unavailable)</option>}
+                  {versions.map((factor) => <option key={factor.id} value={factor.version}>v{factor.version}</option>)}
+                </select>
+              </label>
+            </div>
+            <button className="primary" disabled={pending || !codeAvailable || !versionAvailable}>{pending ? 'Calculating…' : 'Calculate emissions'}</button>
+            {(!codeAvailable || !versionAvailable) && <p className="error">The selected factor version is no longer approved. Choose another version or download the earlier result.</p>}
+            {error && <p className="error" role="alert">{error}</p>}
+          </form>
+        ) : <p className="empty">Approve a factor to test a calculation.</p>}
+        {result && (
+          <div className="calculation-result">
             <p className="result" role="status">
               <strong>{displayDecimal(result.emissions_kg_co2e)} kg CO₂e</strong> · {result.factor_code} v{result.factor_version}
             </p>
-          )}
-        </form>
-      ) : <p className="empty">Approve a factor to test a calculation.</p>}
-    </Panel>
+            <RecordDetails fields={[
+              ['Reporting date', result.reporting_date],
+              ['Converted activity', `${displayDecimal(result.converted_activity_value)} ${result.activity_unit}`],
+              ['Factor', `${displayDecimal(result.factor_value)} ${result.factor_unit}`],
+              ['Source', result.source_name],
+              ['Source reference', result.source_reference],
+            ]} />
+            <button className="cancel-action" onClick={() => downloadTrace(result)}>Download result JSON</button>
+          </div>
+        )}
+      </Panel>
+      <Panel title="Calculation history">
+        <p className="empty">Last 20 successful test calculations in this browser tab. Download a result to retain its factor details.</p>
+        {history.length > 0 && (
+          <>
+            <DataTable resource={{ data: history.map((entry, index) => ({ ...entry, id: index })) }} empty="No calculations yet." columns={[
+              { key: 'reporting_date', label: 'Reporting date' },
+              { key: 'input', label: 'Activity', render: (entry) => `${displayDecimal(entry.activity_value)} ${entry.input_activity_unit}` },
+              { key: 'factor', label: 'Factor', render: (entry) => `${entry.factor_code} v${entry.factor_version}` },
+              { key: 'emissions', label: 'kg CO₂e', render: (entry) => displayDecimal(entry.emissions_kg_co2e) },
+              { key: 'actions', label: 'Actions', render: (entry) => (
+                <div className="row-actions">
+                  <button disabled={pending || !approved.some((factor) => factor.factor_code === entry.factor_code && factor.version === entry.factor_version)}
+                    onClick={() => loadInputs(entry)}>Load inputs</button>
+                  <button onClick={() => {
+                    const exported = { ...entry }
+                    delete exported.id
+                    downloadTrace(exported)
+                  }}>Download JSON</button>
+                </div>
+              ) },
+            ]} />
+            <button className="cancel-action" disabled={pending} onClick={() => updateHistory([])}>Clear test history</button>
+          </>
+        )}
+      </Panel>
+    </>
   )
 }
 

@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 from decimal import Decimal
 
 from app.ghg.schemas import EmissionCalculationRequest
@@ -18,14 +19,41 @@ class EmissionsServiceTests(unittest.TestCase):
             "factor_value": Decimal(value),
             "factor_unit": factor_unit,
             "version": 2,
+            "id": 95,
+            "source_name": "Test source",
+            "source_reference": "Test reference",
+            "valid_from": date(2026, 1, 1),
+            "valid_to": None,
         }
-        return EmissionsService(lambda code: factor if code == "GRID_TEST" else None)
+        return EmissionsService(lambda code, reporting_date, version: factor if code == "GRID_TEST" else None)
 
     def test_converts_mj_to_kwh_and_preserves_factor_version(self):
         result = self.service().calculate(self.request("360", "MJ"))
         self.assertEqual(result.converted_activity_value, Decimal("100"))
         self.assertEqual(result.emissions_kg_co2e, Decimal("50"))
         self.assertEqual(result.factor_version, 2)
+
+    def test_passes_reporting_date_version_and_returns_trace(self):
+        seen = []
+        service = self.service()
+        original_lookup = service.lookup_factor
+
+        def lookup(code, reporting_date, version):
+            seen.append((code, reporting_date, version))
+            return original_lookup(code, reporting_date, version)
+
+        service.lookup_factor = lookup
+        request = EmissionCalculationRequest(
+            activity_value="360", activity_unit="MJ", factor_code="GRID_TEST",
+            reporting_date=date(2026, 5, 1), factor_version=2,
+        )
+        result = service.calculate(request)
+        self.assertEqual(seen, [("GRID_TEST", date(2026, 5, 1), 2)])
+        self.assertEqual(result.reporting_date, request.reporting_date)
+        self.assertEqual(result.input_activity_unit, "MJ")
+        self.assertEqual(result.factor_id, 95)
+        self.assertEqual(result.source_reference, "Test reference")
+        self.assertEqual(result.valid_from, date(2026, 1, 1))
 
     def test_converts_tonnes_to_kg_with_mj_factor(self):
         result = self.service("0.0001", "MJ", "tCO2e/MJ").calculate(self.request())
@@ -50,4 +78,4 @@ class EmissionsServiceTests(unittest.TestCase):
 
     def test_requires_an_approved_factor(self):
         with self.assertRaises(FactorNotFound):
-            EmissionsService(lambda code: None).calculate(self.request())
+            EmissionsService(lambda code, reporting_date, version: None).calculate(self.request())

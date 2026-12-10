@@ -1,4 +1,5 @@
 from contextlib import closing
+from datetime import date
 
 from psycopg2 import sql
 from psycopg2.extras import RealDictCursor
@@ -175,26 +176,25 @@ def deactivate_factor(factor_id: int):
     return row
 
 def get_approved_factor_by_code(
-    factor_code: str
+    factor_code: str,
+    reporting_date: date | None = None,
+    factor_version: int | None = None,
 ):
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-
-    cur.execute(
-        """
-        SELECT *
-        FROM emission_factors
-        WHERE factor_code = %s
-          AND status = 'APPROVED'
-        ORDER BY version DESC
-        LIMIT 1
-        """,
-        (factor_code,)
-    )
-
-    row = cur.fetchone()
-
-    cur.close()
-    conn.close()
-
-    return row
+    reporting_date = reporting_date or date.today()
+    with closing(get_connection()) as connection:
+        with connection, connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT *
+                FROM emission_factors
+                WHERE factor_code = %s
+                  AND status = 'APPROVED'
+                  AND (valid_from IS NULL OR valid_from <= %s)
+                  AND (valid_to IS NULL OR valid_to >= %s)
+                  AND (%s::integer IS NULL OR version = %s)
+                ORDER BY version DESC
+                LIMIT 1
+                """,
+                (factor_code, reporting_date, reporting_date, factor_version, factor_version),
+            )
+            return cursor.fetchone()

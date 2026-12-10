@@ -1,7 +1,14 @@
+import os
+from contextlib import closing
+
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 from app.common.database import get_connection
 from app.common.logger import logger
+from app.auth.middleware import enforce_auth
+from app.ops.monitoring import metrics, monitor_requests
+from app.auth.routes import router as auth_router
 
 from app.factors.routes import router as factors_router
 from app.ghg.routes import router as ghg_router
@@ -16,50 +23,50 @@ app = FastAPI(
     version="0.1.0"
 )
 
+app.middleware("http")(enforce_auth)
+app.middleware("http")(monitor_requests)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
+        origin.strip() for origin in os.getenv(
+            "ARROW_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+        ).split(",") if origin.strip()
     ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+def database_status():
+    try:
+        with closing(get_connection()) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+        return "ok"
+    except Exception:
+        logger.warning("Database health check failed")
+        return "down"
+
+
 @app.get("/health")
 def health():
-    database_status = "down"
+    return {"status": "ok", "project": "Project Arrow", "database": database_status()}
 
-    try:
-        conn = get_connection()
-        cur = conn.cursor()
 
-        cur.execute("SELECT 1")
-        cur.fetchone()
+@app.get("/ready")
+def ready():
+    status = database_status()
+    return JSONResponse(
+        {"status": "ok" if status == "ok" else "unavailable", "database": status},
+        status_code=200 if status == "ok" else 503,
+    )
 
-        cur.close()
-        conn.close()
 
-        database_status = "ok"
-
-        logger.info(
-            "Database health check successful"
-        )
-
-    except Exception as error:
-        logger.error(
-            "Database health check failed: %s",
-            error
-        )
-
-        database_status = "down"
-
-    return {
-        "status": "ok",
-        "project": "Project Arrow",
-        "database": database_status
-    }
+@app.get("/ops/metrics")
+def monitoring_metrics():
+    return metrics.snapshot()
 
 
 app.include_router(factors_router)
@@ -67,3 +74,4 @@ app.include_router(ghg_router)
 app.include_router(admin_router)
 app.include_router(peer_groups_router)
 app.include_router(audit_router)
+app.include_router(auth_router)

@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-ENDPOINTS = ("/health", "/admin/hotels", "/factors", "/peer-groups", "/audit", "/ops/metrics")
+ENDPOINTS = ("/health", "/admin/hotels", "/factors", "/peer-groups", "/audit/page?limit=25", "/ops/metrics")
 
 
 async def run(base_url: str, users: int, rounds: int):

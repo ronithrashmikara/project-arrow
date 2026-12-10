@@ -77,3 +77,17 @@ Bearer identity responses are simulated; this is not a live Supabase login or
 a complete OWASP assessment. Other modules' tenant-specific APIs require their
 own access rules and integration tests. Never run the synthetic test bootstrap
 against the shared or production database.
+
+## Audit and reminder review
+
+The Admin Audit logs page uses `GET /audit/page` (25 records per page,
+maximum 100 per request). Action, entity, text and inclusive UTC date filters
+are applied on the database. The JSON download contains only the current page
+and its filter metadata; treat it as confidential Admin data. The older
+`GET /audit` array route remains available for existing integrations.
+
+Registration reminders are derived from the current hotel records and support
+an expiry window of 1–90 days (default 30). Overdue or unverified registrations
+remain visible even with a narrow expiry window. Updating the registration
+automatically resolves reminders when the record no longer meets those rules.
+These are in-app reminders, not scheduled external notifications.

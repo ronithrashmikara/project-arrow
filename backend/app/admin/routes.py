@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from app.admin.repository import create_hotel, get_all_hotels
 from app.admin.reminders import registration_reminders
@@ -43,5 +43,5 @@ def set_registration_verification(hotel_id: int, data: RegistrationVerification)
 
 
 @router.get("/reminders")
-def list_reminders():
-    return registration_reminders(get_all_hotels(), date.today())
+def list_reminders(window_days: int = Query(30, ge=1, le=90)):
+    return registration_reminders(get_all_hotels(), date.today(), window_days)

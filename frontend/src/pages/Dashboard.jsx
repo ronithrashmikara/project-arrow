@@ -6,7 +6,8 @@ const resources = [
   ['Registered hotels', '/hotels', '/admin/hotels'],
   ['Emission factors', '/factors', '/factors'],
   ['Peer groups', '/peer-groups', '/peer-groups'],
-  ['Audit events', '/audit', '/audit'],
+  ['Audit events', '/audit', '/audit/page?limit=1'],
+  ['Registration reminders', '/reminders', '/admin/reminders'],
 ]
 
 function Metric({ label, to, path }) {
@@ -14,7 +15,7 @@ function Metric({ label, to, path }) {
   return (
     <Link className="panel metric" to={to}>
       <span>{label}</span>
-      <strong>{loading ? '…' : error ? '—' : data.length}</strong>
+      <strong>{loading ? '…' : error ? '—' : (data.total ?? data.length)}</strong>
       <small>{error ? 'Unavailable' : 'View records'} <span aria-hidden="true">↗</span></small>
     </Link>
   )

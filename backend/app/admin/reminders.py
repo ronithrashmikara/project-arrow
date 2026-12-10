@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 
 
-def registration_reminders(hotels, today: date):
+def registration_reminders(hotels, today: date, window_days: int = 30):
     reminders = []
     for hotel in hotels:
         if hotel["status"] not in {"PENDING", "APPROVED"}:
@@ -17,9 +17,9 @@ def registration_reminders(hotels, today: date):
             kind, message, severity, due_date = (
                 "EXPIRY", "Registration expired", "OVERDUE", expiry
             )
-        elif expiry is not None and expiry <= today + timedelta(days=30):
+        elif expiry is not None and expiry <= today + timedelta(days=window_days):
             kind, message, severity, due_date = (
-                "EXPIRY", "Registration expires within 30 days", "UPCOMING", expiry
+                "EXPIRY", f"Registration expires within {window_days} days", "UPCOMING", expiry
             )
         else:
             continue
@@ -32,6 +32,7 @@ def registration_reminders(hotels, today: date):
             "message": message,
             "severity": severity,
             "due_date": due_date,
+            "days_remaining": (due_date - today).days if due_date else None,
         })
 
     priority = {"OVERDUE": 0, "ACTION": 1, "UPCOMING": 2}

@@ -45,3 +45,11 @@ class RegistrationWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(registration_reminders([self.hotel(expiry=date(2027, 1, 10))], self.today), [])
         self.assertEqual(registration_reminders([self.hotel(verification="FAILED", status="REJECTED")], self.today), [])
+
+    def test_custom_reminder_window_and_days_remaining(self):
+        hotel = self.hotel(expiry=date(2026, 12, 20))
+        self.assertEqual(registration_reminders([hotel], self.today, 7), [])
+        self.assertEqual(registration_reminders([hotel], self.today, 10)[0]["days_remaining"], 10)
+        overdue = self.hotel(expiry=date(2026, 12, 5))
+        self.assertEqual(registration_reminders([overdue], self.today, 1)[0]["days_remaining"], -5)
+        self.assertEqual(registration_reminders([self.hotel(expiry=self.today)], self.today)[0]["days_remaining"], 0)

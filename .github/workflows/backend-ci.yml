@@ -74,6 +74,17 @@ jobs:
       - name: Run PostgreSQL integration tests
         working-directory: backend
         run: python -m unittest discover -s tests/integration -v
+      - name: Run isolated shared RLS policy lab
+        env:
+          RLS_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          # Only the ephemeral CI PostgreSQL service; never the app database.
+          test -n "$RLS_TEST_CONTAINER"
+          docker exec "$RLS_TEST_CONTAINER" createdb -U postgres arrow_security_test_phase1
+          docker exec -i "$RLS_TEST_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d arrow_security_test_phase1 < docs/security/rls_policy_lab.sql
+          rolled_back=$(docker exec "$RLS_TEST_CONTAINER" psql -X -At -v ON_ERROR_STOP=1 -U postgres -d arrow_security_test_phase1 -c "SELECT to_regnamespace('arrow_rls_lab') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='arrow_rls_lab_runtime')")
+          test "$rolled_back" = t
+          echo "Phase 1 synthetic RLS assertions and rollback verified."
       - name: Install frontend
         working-directory: frontend
         run: npm ci

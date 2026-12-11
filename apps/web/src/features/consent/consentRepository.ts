@@ -1,5 +1,7 @@
 // src/features/consent/consentRepository.ts
 
+import { ApiConsentRepository } from './apiConsentRepository';
+
 export type ConsentPurpose = 'policy_dashboards' | 'research_sharing';
 export type ConsentAction = 'granted' | 'withdrawn';
 
@@ -44,4 +46,4 @@ export class InMemoryConsentRepository implements ConsentRepository {
   }
 }
 
-export const consentRepo: ConsentRepository = new InMemoryConsentRepository();
+export const consentRepo: ConsentRepository = new ApiConsentRepository();

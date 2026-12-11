@@ -188,6 +188,14 @@ export type ApiSharedResearchRequest = {
   email: string
 }
 
+export type ApiConsentRecord = {
+  id: string
+  purpose: 'policy_dashboards' | 'research_sharing'
+  action: 'granted' | 'withdrawn'
+  recordedAt: string
+  recordedBy: string
+}
+
 async function get<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
   const search = new URLSearchParams()
   if (params) {
@@ -234,6 +242,36 @@ async function researchRequest<T>(
     method,
     headers: {
       'X-Researcher-Id': RESEARCHER_ID,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const detail = await response.text()
+    try {
+      const parsed = JSON.parse(detail) as { detail?: string | Array<{ msg: string }> }
+      if (typeof parsed.detail === 'string') throw new Error(parsed.detail)
+      if (Array.isArray(parsed.detail)) {
+        throw new Error(parsed.detail.map((item) => item.msg).join(', '))
+      }
+    } catch (error) {
+      if (error instanceof Error && !(error instanceof SyntaxError)) throw error
+    }
+    throw new Error(`${response.status} ${response.statusText}${detail ? ` - ${detail}` : ''}`)
+  }
+  return (await response.json()) as T
+}
+
+async function consentRequest<T>(
+  method: 'GET' | 'POST',
+  path: string,
+  headers: Record<string, string>,
+  body?: unknown,
+): Promise<T> {
+  const response = await fetch(`${BASE}${path}`, {
+    method,
+    headers: {
+      ...headers,
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -307,5 +345,13 @@ export const policyApi = {
     cancel: (id: string) =>
       researchRequest<ApiResearchRequest>('POST', `/research/requests/${id}/cancel`),
     listShared: () => researchRequest<ApiSharedResearchRequest[]>('GET', '/research/shared'),
+  },
+  consent: {
+    list: (headers: Record<string, string>) =>
+      consentRequest<ApiConsentRecord[]>('GET', '/consent/records', headers),
+    append: (
+      payload: { purpose: ApiConsentRecord['purpose']; action: ApiConsentRecord['action'] },
+      headers: Record<string, string>,
+    ) => consentRequest<ApiConsentRecord>('POST', '/consent/records', headers, payload),
   },
 }

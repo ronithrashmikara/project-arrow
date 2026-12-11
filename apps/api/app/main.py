@@ -13,6 +13,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.consent.routes import router as consent_router
 from app.policy.routes import router as policy_router
 from app.policy.scenario_routes import router as scenario_router
 from app.research.routes import router as research_router
@@ -38,6 +39,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(consent_router)
 app.include_router(policy_router)
 app.include_router(scenario_router)
 app.include_router(research_router)

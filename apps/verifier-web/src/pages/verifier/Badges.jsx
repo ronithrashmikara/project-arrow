@@ -1,50 +1,73 @@
 import React, { useState } from "react";
-import { Award, Star, Leaf, CheckCircle2 } from "lucide-react";
+import { Award, Crown, Leaf, CheckCircle2 } from "lucide-react";
 import EditableList, { makeCrud } from "../../components/EditableList";
 
 // Project Arrow Green Certification has exactly three levels (fixed).
 // The requirements under each level can be added, edited and deleted.
 // Starting criteria are DRAFT: confirm with supervisor and client.
 const TIERS = [
-  { tier: "Gold", icon: <Award size={32} className="text-sunset-gold" />, color: "border-sunset-gold/50", bgColor: "bg-sunset-gold/10", textColor: "text-sunset-gold" },
-  { tier: "Silver", icon: <Star size={32} className="text-white-text" />, color: "border-white/20", bgColor: "bg-white/5", textColor: "text-white-text" },
-  { tier: "Bronze", icon: <Leaf size={32} className="text-warm-copper" />, color: "border-warm-copper/50", bgColor: "bg-warm-copper/10", textColor: "text-warm-copper" },
+  { 
+    tier: "Platinum", 
+    icon: <Crown size={32} className="text-luminous-mint" />, 
+    color: "border-luminous-mint/50", 
+    bgColor: "bg-luminous-mint/10", 
+    textColor: "text-luminous-mint" 
+  },
+  { 
+    tier: "Gold", 
+    icon: <Award size={32} className="text-sunset-gold" />, 
+    color: "border-sunset-gold/50", 
+    bgColor: "bg-sunset-gold/10", 
+    textColor: "text-sunset-gold" 
+  },
+  { 
+    tier: "Bronze", 
+    icon: <Leaf size={32} className="text-warm-copper" />, 
+    color: "border-warm-copper/50", 
+    bgColor: "bg-warm-copper/10", 
+    textColor: "text-warm-copper" 
+  },
 ];
 
 const INITIAL = {
-  Gold: [
-    { id: 1, text: "100% data completeness for 6 months" },
-    { id: 2, text: "Better than 80% of hotels in the peer group (normalised score)" },
-    { id: 3, text: "No unresolved flags, max 1 resolved anomaly" },
-    { id: 4, text: "At least 90% of values Verified or Evidence-backed" },
+  Platinum: [
+    { id: 1, text: "100% data completeness for 12 months" },
+    { id: 2, text: "Top 3 in peer group ranking for 6 months" },
+    { id: 3, text: "Zero unresolved flags, zero anomalies" },
+    { id: 4, text: "100% of values Verified or Evidence-backed" },
+    { id: 5, text: "Independent third-party audit passed" },
   ],
-  Silver: [
-    { id: 5, text: "100% data completeness for 3 months" },
-    { id: 6, text: "Better than the peer-group median (normalised score)" },
-    { id: 7, text: "Max 2 resolved anomalies" },
+  Gold: [
+    { id: 6, text: "100% data completeness for 6 months" },
+    { id: 7, text: "Better than 80% of hotels in the peer group" },
+    { id: 8, text: "No unresolved flags, max 1 resolved anomaly" },
+    { id: 9, text: "At least 90% of values Verified or Evidence-backed" },
   ],
   Bronze: [
-    { id: 8, text: "At least 90% data completeness" },
-    { id: 9, text: "Monthly submissions made on time" },
-    { id: 10, text: "Max 3 resolved anomalies" },
+    { id: 10, text: "At least 90% data completeness" },
+    { id: 11, text: "Monthly submissions made on time" },
+    { id: 12, text: "Max 3 resolved anomalies" },
   ],
 };
 
 export default function Badges() {
   const [criteria, setCriteria] = useState(INITIAL);
 
-  // Build CRUD handlers for one tier's list
   const handlersFor = (tier) =>
-    makeCrud((updater) => setCriteria((c) => ({ ...c, [tier]: typeof updater === "function" ? updater(c[tier]) : updater })));
+    makeCrud((updater) =>
+      setCriteria((c) => ({
+        ...c,
+        [tier]: typeof updater === "function" ? updater(c[tier]) : updater,
+      }))
+    );
 
   return (
     <div className="max-w-5xl mx-auto w-full">
       <div className="mb-8">
-        <h2 className="text-2xl font-bold text-white-text mb-2">Green Certification levels</h2>
+        <h2 className="text-2xl font-bold text-white-text mb-2">Green Certification Levels</h2>
         <p className="text-soft-glass text-sm max-w-2xl">
-          Bronze, Silver and Gold are fixed levels. You can add, edit or delete the requirements under each level.
-          A level is then calculated from verified data using these rules. Criteria shown are draft and will be
-          confirmed with the supervisor and client.
+          Platinum, Gold, and Bronze are the three fixed certification levels. You can add, edit, or delete 
+          the requirements under each level. A level is automatically calculated from verified data using these rules.
         </p>
       </div>
 
@@ -71,7 +94,9 @@ export default function Badges() {
                   onUpdate={h.onUpdate}
                   onDelete={h.onDelete}
                   placeholder="Add a requirement..."
-                  renderBullet={() => <CheckCircle2 size={14} className={`mt-0.5 shrink-0 ${t.textColor}`} />}
+                  renderBullet={() => (
+                    <CheckCircle2 size={14} className={`mt-0.5 shrink-0 ${t.textColor}`} />
+                  )}
                 />
               </div>
             </div>

@@ -1,21 +1,26 @@
 import React from "react";
-import { Outlet, Link, useLocation } from "react-router-dom";
-import { Leaf } from "lucide-react";
+import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
+import { Leaf, LogOut } from "lucide-react";
 
 const NAV_ITEMS = [
   { name: "Queue", path: "/verifier/queue" },
-<<<<<<< HEAD
-  { name: "Leaderboard rules", path: "/verifier/leaderboard" },
-=======
+  { name: "Evidence check", path: "/verifier/evidence" },
   { name: "Leaderboard", path: "/verifier/leaderboard" },
->>>>>>> feature/r4-verifier
   { name: "Badges", path: "/verifier/badges" },
   { name: "Certification checklist", path: "/verifier/checklist" },
+  { name: "Research requests", path: "/verifier/research" },
   { name: "History", path: "/verifier/history" },
 ];
 
 export default function DashboardLayout() {
   const location = useLocation();
+  const navigate = useNavigate();
+
+  const handleLogout = () => {
+    // Clear any auth data (when backend/auth is added, this is where you'd clear tokens)
+    // localStorage.removeItem("token");
+    navigate("/"); // For now, redirect to the root (which goes back to queue)
+  };
 
   return (
     <div className="flex h-screen bg-midnight text-white-text overflow-hidden font-sans selection:bg-electric-emerald/30">
@@ -59,16 +64,20 @@ export default function DashboardLayout() {
             <span className="text-white-text">Project Arrow</span> — Verifier
           </h2>
           <div className="flex items-center gap-4 text-xs">
-            <button className="hover:text-electric-emerald transition">? Help</button>
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-white/10 bg-white/5">
               <span className="text-soft-glass">Role:</span>
               <span className="text-electric-emerald font-medium">Verifier</span>
             </div>
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-warm-copper/30 text-warm-copper text-xs font-medium hover:bg-warm-copper/10 transition"
+            >
+              <LogOut size={14} /> Logout
+            </button>
           </div>
         </header>
 
         <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-6">
-          {/* The Page Content is injected here by React Router */}
           <Outlet /> 
         </div>
       </main>

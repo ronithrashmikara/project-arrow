@@ -7,7 +7,7 @@ import PathwayPage from './features/policy/PathwayPage'
 import ReportPage from './features/policy/ReportPage'
 import SegmentsTrendsPage from './features/policy/SegmentsTrendsPage'
 import { ConsentLedgerPage } from './features/consent'
-import { MyRequestsPage, PostDetailPage, ResearchHomePage, RequestAccessPage } from './features/research'
+import { EditRequestPage, MyRequestsPage, PostDetailPage, ResearchHomePage, RequestAccessPage } from './features/research'
 
 const NAV_ITEMS = [
   { to: '/policy', label: 'National overview', end: true },
@@ -128,6 +128,7 @@ export default function App() {
             <Route path="/research/posts/:id" element={<PostDetailPage />} />
             <Route path="/research/request" element={<RequestAccessPage />} />
             <Route path="/research/requests" element={<MyRequestsPage />} />
+            <Route path="/research/requests/:id/edit" element={<EditRequestPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>

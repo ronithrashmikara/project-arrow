@@ -61,6 +61,17 @@ export default function MyRequestsPage() {
                       <Pill>Shown on Research home after approval</Pill>
                     ) : null}
                   </div>
+                  {request.status === 'Pending' ? (
+                    <div className="mt-3">
+                      <Link
+                        to={`/research/requests/${request.id}/edit`}
+                        aria-label={`Edit ${request.projectTitle}`}
+                        className="inline-flex text-sm font-medium text-luminous-mint underline-offset-4 hover:underline"
+                      >
+                        Edit
+                      </Link>
+                    </div>
+                  ) : null}
                 </GlassCard>
               </li>
             )

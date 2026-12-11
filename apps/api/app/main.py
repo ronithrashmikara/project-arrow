@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.policy.routes import router as policy_router
 from app.policy.scenario_routes import router as scenario_router
+from app.research.routes import router as research_router
 
 app = FastAPI(
     title="Project Arrow API - Policy & Research",
@@ -39,6 +40,7 @@ app.add_middleware(
 
 app.include_router(policy_router)
 app.include_router(scenario_router)
+app.include_router(research_router)
 
 
 @app.get("/health")

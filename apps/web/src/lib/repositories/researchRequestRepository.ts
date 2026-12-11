@@ -1,3 +1,5 @@
+import { ApiResearchRequestRepository } from './apiResearchRequestRepository';
+
 export type ResearchRequest = {
   id: string;
   fullName: string;
@@ -205,4 +207,4 @@ export class InMemoryResearchRequestRepository implements ResearchRequestReposit
   }
 }
 
-export const researchRequestRepo = new InMemoryResearchRequestRepository();
+export const researchRequestRepo = new ApiResearchRequestRepository();

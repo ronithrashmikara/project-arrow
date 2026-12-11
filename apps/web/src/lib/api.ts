@@ -161,6 +161,33 @@ export type ApiScenario = {
 
 export type ScenarioPayload = Omit<ApiScenario, 'id' | 'createdAt'>
 
+export type ApiResearchRequest = {
+  id: string
+  fullName: string
+  email: string
+  institution: string
+  projectTitle: string
+  purpose: string
+  datasetIds: string[]
+  shareOnHome?: boolean
+  publicTitle?: string
+  publicDescription?: string
+  sharingAgreedAt?: string
+  approvedAt?: string
+  status: 'Pending' | 'Approved' | 'Rejected' | 'Cancelled'
+  createdAt: string
+}
+
+export type ApiSharedResearchRequest = {
+  id: string
+  institution: string
+  publicTitle: string
+  publicDescription: string
+  datasetIds: string[]
+  approvedAt: string
+  email: string
+}
+
 async function get<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
   const search = new URLSearchParams()
   if (params) {
@@ -196,6 +223,37 @@ async function send<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: u
   return (await response.json()) as T
 }
 
+const RESEARCHER_ID = 'demo-researcher'
+
+async function researchRequest<T>(
+  method: 'GET' | 'POST' | 'PUT',
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const response = await fetch(`${BASE}${path}`, {
+    method,
+    headers: {
+      'X-Researcher-Id': RESEARCHER_ID,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const detail = await response.text()
+    try {
+      const parsed = JSON.parse(detail) as { detail?: string | Array<{ msg: string }> }
+      if (typeof parsed.detail === 'string') throw new Error(parsed.detail)
+      if (Array.isArray(parsed.detail)) {
+        throw new Error(parsed.detail.map((item) => item.msg).join(', '))
+      }
+    } catch (error) {
+      if (error instanceof Error && !(error instanceof SyntaxError)) throw error
+    }
+    throw new Error(`${response.status} ${response.statusText}${detail ? ` - ${detail}` : ''}`)
+  }
+  return (await response.json()) as T
+}
+
 export const policyApi = {
   periods: () => get<{ reporting_years: string[]; reporting_year_start: string }>('/policy/periods'),
   summary: (year?: string) => get<Summary>('/policy/summary', { year }),
@@ -225,5 +283,29 @@ export const policyApi = {
     update: (id: string, payload: Partial<ScenarioPayload>) =>
       send<ApiScenario>('PUT', `/policy/scenarios/${id}`, payload),
     remove: (id: string) => send<void>('DELETE', `/policy/scenarios/${id}`),
+  },
+  research: {
+    list: () => researchRequest<ApiResearchRequest[]>('GET', '/research/requests'),
+    create: (payload: Omit<ApiResearchRequest, 'id' | 'status' | 'createdAt'>) =>
+      researchRequest<ApiResearchRequest>('POST', '/research/requests', payload),
+    update: (
+      id: string,
+      payload: Partial<
+        Pick<
+          ApiResearchRequest,
+          | 'fullName'
+          | 'email'
+          | 'institution'
+          | 'projectTitle'
+          | 'purpose'
+          | 'datasetIds'
+          | 'publicTitle'
+          | 'publicDescription'
+        >
+      >,
+    ) => researchRequest<ApiResearchRequest>('PUT', `/research/requests/${id}`, payload),
+    cancel: (id: string) =>
+      researchRequest<ApiResearchRequest>('POST', `/research/requests/${id}/cancel`),
+    listShared: () => researchRequest<ApiSharedResearchRequest[]>('GET', '/research/shared'),
   },
 }

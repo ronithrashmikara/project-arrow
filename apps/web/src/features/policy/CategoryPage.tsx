@@ -1,0 +1,119 @@
+import { useEffect, useState } from 'react'
+import { ErrorBox, LockBadge, Panel, Spinner, YearSelect } from '../../components/ui'
+import { policyApi, type CategoryStat } from '../../lib/api'
+import { useReportingYears } from '../../hooks/useReportingYears'
+import { PageHeader } from '../../components/PageHeader'
+import CategoryBarChart from './charts/CategoryBarChart'
+
+export default function CategoryPage() {
+  const { years, year, setYear, error: yearsError } = useReportingYears()
+  const [categories, setCategories] = useState<CategoryStat[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    policyApi
+      .categoryStats(year || undefined)
+      .then((data) => {
+        if (!cancelled) setCategories(data)
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setError(err.message)
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [year])
+
+  if (loading) return <Spinner label="Loading category data" />
+  const shownError = error ?? yearsError
+  if (shownError) return <ErrorBox message={shownError} />
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+      title="By category"
+      subtitle={`SLTDA category groups · ${year || 'all reporting years'}`}
+      actions={<YearSelect value={year} years={years} onChange={setYear} />}
+      />
+
+      <Panel
+        title="Average emissions by category"
+        description="Average kg CO₂e per guest night for each category group."
+      >
+        <CategoryBarChart data={categories} />
+      </Panel>
+
+      <Panel title="Category summary" bodyClassName="px-0 pb-0">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <caption className="sr-only">Emissions summary per SLTDA category group</caption>
+            <thead>
+              <tr className="border-b border-forest-shadow text-[11px] uppercase tracking-wide text-soft-sea-glass">
+                <th scope="col" className="px-5 py-3 font-medium">
+                  Category
+                </th>
+                <th scope="col" className="px-3 py-3 text-right font-medium">
+                  Properties
+                </th>
+                <th scope="col" className="px-3 py-3 text-right font-medium">
+                  Min
+                </th>
+                <th scope="col" className="px-3 py-3 text-right font-medium">
+                  Q1
+                </th>
+                <th scope="col" className="px-3 py-3 text-right font-medium">
+                  Median
+                </th>
+                <th scope="col" className="px-3 py-3 text-right font-medium">
+                  Q3
+                </th>
+                <th scope="col" className="px-3 py-3 text-right font-medium">
+                  Max
+                </th>
+                <th scope="col" className="px-5 py-3 text-right font-medium">
+                  Outliers
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {categories.map((category) => (
+                <tr key={category.category} className="border-b border-forest-shadow/60 hover:bg-forest-shadow/50">
+                  <th scope="row" className="px-5 py-3 font-medium text-paper">
+                    {category.category}
+                  </th>
+                  {category.suppressed ? (
+                    <td colSpan={7} className="px-5 py-3 text-right">
+                      <LockBadge />
+                    </td>
+                  ) : (
+                    <>
+                      <td className="px-3 py-3 text-right text-paper tabular-nums">
+                        {category.property_count}
+                      </td>
+                      <td className="px-3 py-3 text-right text-paper tabular-nums">{category.min}</td>
+                      <td className="px-3 py-3 text-right text-paper tabular-nums">{category.q1}</td>
+                      <td className="px-3 py-3 text-right text-luminous-mint tabular-nums">
+                        {category.median}
+                      </td>
+                      <td className="px-3 py-3 text-right text-paper tabular-nums">{category.q3}</td>
+                      <td className="px-3 py-3 text-right text-paper tabular-nums">{category.max}</td>
+                      <td className="px-5 py-3 text-right text-sunset-gold tabular-nums">
+                        {(category.outliers ?? []).length}
+                      </td>
+                    </>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+    </div>
+  )
+}

@@ -116,3 +116,34 @@ test('reference catalog imports a reviewed historical factor as a draft', async 
   const imported = library.getByRole('row').filter({ hasText: 'Sri Lanka grid 2023 (CO2 only)' })
   await expect(imported).toContainText('DRAFT')
 })
+
+test('smart classifier predicts and only calculates after factor confirmation', async ({ page }) => {
+  const code = `CLASSIFIER_E2E_${Date.now()}`
+  const created = await page.request.post('http://127.0.0.1:58000/factors', { data: {
+    factor_code: code, factor_name: 'Synthetic classifier factor', category: 'electricity',
+    scope: 2, activity_unit: 'kWh', factor_unit: 'kgCO2e/kWh', factor_value: '0.5',
+    source_name: 'Synthetic E2E fixture', valid_from: '2026-01-01', valid_to: '2026-12-31',
+  } })
+  expect(created.ok()).toBeTruthy()
+  const factor = await created.json()
+  expect((await page.request.patch(`http://127.0.0.1:58000/factors/${factor.id}/approve`)).ok()).toBeTruthy()
+  await page.goto('/classifier')
+  await page.getByLabel('Item description').fill('CEB electricity monthly bill')
+  await page.getByLabel('Activity value').fill('360')
+  await page.getByLabel('Activity unit').fill('MJ')
+  await page.getByLabel(/Reporting date/).fill('2026-07-01')
+  await page.getByRole('button', { name: 'Predict category' }).click()
+  await expect(page.getByRole('heading', { name: 'AI prediction' })).toBeVisible()
+  await expect(page.getByText('Human review required')).toBeVisible()
+  const row = page.getByRole('row').filter({ hasText: code })
+  await expect(row).toBeVisible()
+  const select = row.getByRole('button', { name: 'Select factor' })
+  if (await select.count()) await select.click()
+  await expect(page.getByText('50 kg CO₂e', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Confirm factor and calculate' }).click()
+  await expect(page.getByText(/50(\.0+)? kg CO₂e/)).toBeVisible()
+  await page.getByLabel('Item description').fill('office stationery purchase')
+  await page.getByRole('button', { name: 'Predict category' }).click()
+  await expect(page.getByText('Manual review required', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Confirm factor and calculate' })).toHaveCount(0)
+})

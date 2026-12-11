@@ -8,6 +8,7 @@ import AuditLogs from './pages/AuditLogs'
 import Reminders from './pages/Reminders'
 import Users from './pages/Users'
 import AuthGate from './components/AuthGate'
+import Classifier from './pages/Classifier'
 
 export default function App() {
   return (
@@ -21,6 +22,7 @@ export default function App() {
               <Route path="/" element={<Dashboard />} />
               <Route path="/hotels" element={<Hotels />} />
               <Route path="/factors" element={<Factors />} />
+              <Route path="/classifier" element={<Classifier />} />
               <Route path="/peer-groups" element={<PeerGroups />} />
               <Route path="/audit" element={<AuditLogs />} />
               <Route path="/reminders" element={<Reminders />} />

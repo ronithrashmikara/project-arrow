@@ -9,6 +9,7 @@ from app.common.logger import logger
 from app.auth.middleware import enforce_auth
 from app.ops.monitoring import metrics, monitor_requests
 from app.auth.routes import router as auth_router
+from app.classifier.routes import router as classifier_router
 
 from app.factors.routes import router as factors_router
 from app.ghg.routes import router as ghg_router
@@ -75,3 +76,5 @@ app.include_router(admin_router)
 app.include_router(peer_groups_router)
 app.include_router(audit_router)
 app.include_router(auth_router)
+
+app.include_router(classifier_router)

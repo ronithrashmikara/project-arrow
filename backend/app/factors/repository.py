@@ -198,3 +198,10 @@ def get_approved_factor_by_code(
                 (factor_code, reporting_date, reporting_date, factor_version, factor_version),
             )
             return cursor.fetchone()
+
+
+def get_approved_factors():
+    with closing(get_connection()) as connection:
+        with connection, connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute("SELECT * FROM emission_factors WHERE status = 'APPROVED' ORDER BY factor_code, version DESC")
+            return cursor.fetchall()

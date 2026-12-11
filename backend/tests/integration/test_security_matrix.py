@@ -124,6 +124,23 @@ class SecurityMatrixTests(unittest.TestCase):
                     if expected == 200:
                         self.assertEqual(Decimal(result.json()["emissions_kg_co2e"]), Decimal("50"))
 
+    def test_classifier_access_and_approved_factor_visibility(self):
+        payload = {"description": "CEB electricity monthly bill", "activity_unit": "kWh"}
+        self.assertEqual(self.client.post("/classifier/predict", json=payload).status_code, 401)
+        self.assertEqual(self.client.post("/classifier/predict", headers=self.headers("ADMIN-AAL1"), json=payload).status_code, 403)
+        for role in (*ROLES, "DISABLED", "UNASSIGNED"):
+            with self.subTest(role=role):
+                result = self.client.post("/classifier/predict", headers=self.headers(role), json=payload)
+                expected = 200 if role in {"ADMIN", "REPRESENTATIVE"} else 403
+                self.assertEqual(result.status_code, expected, result.text)
+                if expected == 200:
+                    body = result.json()
+                    self.assertEqual(body["category"], "electricity")
+                    codes = {row["factor_code"] for row in body["factor_candidates"]}
+                    self.assertIn(self.codes["APPROVED"], codes)
+                    self.assertNotIn(self.codes["DRAFT"], codes)
+                    self.assertTrue(body["review_required"])
+
     def test_direct_rls_visibility_without_table_owner_privileges(self):
         for role in (*ROLES, None):
             with self.subTest(role=role):

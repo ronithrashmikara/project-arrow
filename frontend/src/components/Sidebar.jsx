@@ -5,6 +5,7 @@ const links = [
   ['Hotels', '/hotels'],
   ['Users & roles', '/users'],
   ['Emission factors', '/factors'],
+  ['Smart classifier', '/classifier'],
   ['Peer groups', '/peer-groups'],
   ['Audit logs', '/audit'],
   ['Reminders', '/reminders'],

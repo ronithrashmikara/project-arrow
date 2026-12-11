@@ -1,0 +1,151 @@
+category,description
+electricity,CEB electricity monthly bill
+electricity,LECO electricity charges
+electricity,grid power consumption kWh
+electricity,electricity meter reading
+electricity,purchased electrical energy
+electricity,electric utility invoice
+electricity,hotel main power meter
+electricity,monthly kWh usage
+electricity,mains electricity supply
+electricity,electricity account consumption
+electricity,grid electricity units used
+electricity,metered electrical consumption
+electricity,power utility kWh charges
+electricity,CEB meter consumption
+electricity,LECO electricity bill
+diesel,diesel fuel generator
+diesel,diesel oil for backup generator
+diesel,diesel purchased at fuel station
+diesel,diesel tank refill
+diesel,diesel fuel receipt
+diesel,diesel delivery to property
+diesel,generator diesel fuel
+diesel,diesel oil invoice
+diesel,diesel for boiler
+diesel,diesel engine fuel purchase
+diesel,diesel fuel consumption
+diesel,bulk diesel supply
+diesel,gas oil generator fuel
+diesel,diesel stock top up
+diesel,diesel pump receipt
+petrol,petrol fuel purchase
+petrol,motor gasoline receipt
+petrol,petrol station bill
+petrol,unleaded gasoline fuel
+petrol,petrol engine fuel
+petrol,petrol reimbursement
+petrol,gasoline purchased
+petrol,petrol tank refill
+petrol,petrol fuel invoice
+petrol,gasoline pump receipt
+petrol,super petrol purchase
+petrol,petrol consumption
+petrol,motor spirit fuel
+petrol,unleaded petrol bill
+petrol,petrol for vehicle
+lpg,LPG cooking gas cylinder
+lpg,liquefied petroleum gas delivery
+lpg,LP gas refill
+lpg,kitchen LPG cylinder
+lpg,LPG gas bottle purchase
+lpg,cooking gas cylinder invoice
+lpg,propane butane gas cylinder
+lpg,LPG bulk tank refill
+lpg,gas cylinder replacement
+lpg,LPG gas purchase
+lpg,liquid petroleum gas cooking fuel
+lpg,LPG consumption kg
+lpg,commercial LPG cylinder refill
+lpg,propane gas bottle
+lpg,cooking gas LPG receipt
+kerosene,kerosene fuel invoice
+kerosene,kerosene oil purchased
+kerosene,kerosene for lamps
+kerosene,paraffin fuel oil
+kerosene,kerosene stove fuel
+kerosene,kerosene heating fuel
+kerosene,kerosene receipt
+kerosene,kerosene delivery litres
+kerosene,kerosene lantern fuel
+kerosene,kerosene consumption
+kerosene,kerosene stock
+kerosene,paraffin lamp oil
+kerosene,kerosene fuel purchase
+kerosene,kerosene heater refill
+kerosene,kerosene bulk supply
+food,beef meat supplier
+food,fresh vegetables purchase
+food,rice and grain invoice
+food,chicken poultry delivery
+food,fish seafood kitchen supply
+food,fruit groceries purchase
+food,milk dairy products
+food,eggs food supplier
+food,restaurant food ingredient bill
+food,bread bakery products
+food,food purchasing catering ingredients
+food,tea coffee food supply
+food,cooking oil and sugar purchase
+food,fresh produce market
+food,purchased food items
+waste,solid waste disposal charge
+waste,landfill waste collection
+waste,garbage removal service
+waste,food waste haulage
+waste,recycling waste contractor
+waste,refuse collection invoice
+waste,organic waste composting
+waste,waste treatment service
+waste,municipal trash pickup
+waste,waste disposal tonnes
+waste,mixed waste collection
+waste,waste hauling fee
+waste,garbage disposal mass
+waste,rubbish removal invoice
+waste,waste segregation disposal
+laundry,outsourced laundry service
+laundry,linen washing contractor
+laundry,hotel outsourced towel washing
+laundry,laundry service invoice
+laundry,dry cleaning linen supplier
+laundry,laundry wash and dry service
+laundry,external laundry contractor
+laundry,laundry kilograms processed
+laundry,washed bed sheets by supplier
+laundry,outsourced textile washing
+laundry,laundry pickup delivery service
+laundry,commercial laundry bill
+laundry,laundry cleaning kilograms
+laundry,laundry linen processing
+laundry,third party laundry
+water,NWSDB water bill
+water,water supply meter reading
+water,purchased tap water
+water,water consumption cubic metres
+water,municipal water charges
+water,wastewater treatment utility
+water,water utility invoice
+water,pipe water meter
+water,water supply volume
+water,water treatment bill
+water,water consumption m3
+water,potable water supply
+water,sewerage water service
+water,water board monthly bill
+water,water tanker supply
+unknown,office stationery purchase
+unknown,computer software subscription
+unknown,staff salary payment
+unknown,guest accommodation revenue
+unknown,bank service charges
+unknown,telephone internet bill
+unknown,furniture repair service
+unknown,office printer cartridge
+unknown,hotel entertainment booking
+unknown,accounting legal service
+unknown,room booking commission
+unknown,insurance premium payment
+unknown,advertising marketing charge
+unknown,maintenance labour
+unknown,office uniforms

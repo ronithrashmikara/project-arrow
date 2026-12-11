@@ -80,3 +80,31 @@ class AccessTests(unittest.TestCase):
         with patch("app.auth.middleware.auth_mode", return_value="prototype"):
             client = TestClient(app, client=("192.0.2.1", 12345))
             self.assertEqual(client.get("/admin/hotels").status_code, 403)
+
+    def test_all_declared_api_routes_reviewed(self):
+        from app.auth.endpoint_policy import ADMIN_ROUTES, PUBLIC_GET
+        operations = {"get", "post", "patch", "put", "delete", "head", "options"}
+        declared = {(method.upper(), path)
+                    for path, methods in app.openapi()["paths"].items()
+                    for method in methods if method in operations}
+        expected = declared - {("GET", path) for path in PUBLIC_GET} - {("GET", "/auth/session")}
+        self.assertEqual(expected, ADMIN_ROUTES)
+
+    def test_allowed_admin_request_and_identity_cleanup(self):
+        from app.auth.identity import current_user_id
+        with patch("app.auth.middleware.auth_mode", return_value="supabase"), patch(
+            "app.auth.middleware.validate_access_token", return_value=Identity(ADMIN, "aal2")
+        ), patch("app.auth.middleware.get_user_role", return_value={"role": "ADMIN", "hotel_id": None}), patch(
+            "app.auth.routes.get_all_user_roles", side_effect=lambda: [{"actor": current_user_id.get()}]
+        ):
+            client = TestClient(app)
+            response = client.get("/admin/users", headers={"Authorization": "Bearer test"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), [{"actor": ADMIN}])
+            self.assertEqual(client.get("/admin/users").status_code, 401)
+            self.assertIsNone(current_user_id.get())
+
+    def test_missing_mode_denies_protected_requests(self):
+        with patch("app.auth.middleware.auth_mode", return_value=""):
+            client = TestClient(app, client=("127.0.0.1", 12345))
+            self.assertEqual(client.get("/admin/users").status_code, 503)

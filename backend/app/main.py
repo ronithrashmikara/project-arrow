@@ -1,12 +1,13 @@
 import os
 from contextlib import closing
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
 from app.common.database import get_connection
 from app.common.logger import logger
 from app.auth.middleware import enforce_auth
+from app.auth.endpoint_policy import enforce_endpoint
 from app.ops.monitoring import metrics, monitor_requests
 from app.auth.routes import router as auth_router
 from app.classifier.routes import router as classifier_router
@@ -21,7 +22,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(
     title="Project Arrow API",
-    version="0.1.0"
+    version="0.1.0",
+    dependencies=[Depends(enforce_endpoint)]
 )
 
 app.middleware("http")(enforce_auth)

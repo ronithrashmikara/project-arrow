@@ -16,7 +16,7 @@ class Identity:
 
 
 def auth_mode():
-    return os.getenv("ARROW_AUTH_MODE", "prototype").strip().lower()
+    return os.getenv("ARROW_AUTH_MODE", "").strip().lower()
 
 
 def supabase_settings():

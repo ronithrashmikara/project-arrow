@@ -7,7 +7,7 @@ import PathwayPage from './features/policy/PathwayPage'
 import ReportPage from './features/policy/ReportPage'
 import SegmentsTrendsPage from './features/policy/SegmentsTrendsPage'
 import { ConsentLedgerPage } from './features/consent'
-import { ResearchHomePage, RequestAccessPage } from './features/research'
+import { PostDetailPage, ResearchHomePage, RequestAccessPage } from './features/research'
 
 const NAV_ITEMS = [
   { to: '/policy', label: 'National overview', end: true },
@@ -124,6 +124,7 @@ export default function App() {
             <Route path="/policy/pathway" element={<PathwayPage />} />
             <Route path="/policy/consent-ledger" element={<ConsentLedgerPage />} />
             <Route path="/research" element={<ResearchHomePage />} />
+            <Route path="/research/posts/:id" element={<PostDetailPage />} />
             <Route path="/research/request" element={<RequestAccessPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>

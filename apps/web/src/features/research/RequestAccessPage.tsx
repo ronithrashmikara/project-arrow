@@ -11,6 +11,9 @@ type FormState = {
   projectTitle: string
   purpose: string
   datasetIds: string[]
+  shareOnHome: boolean
+  publicTitle: string
+  publicDescription: string
 }
 
 type FormErrors = Partial<Record<keyof FormState, string>>
@@ -22,6 +25,9 @@ const EMPTY_FORM: FormState = {
   projectTitle: '',
   purpose: '',
   datasetIds: [],
+  shareOnHome: false,
+  publicTitle: '',
+  publicDescription: '',
 }
 
 const FIELD_IDS: Record<keyof FormState, string> = {
@@ -31,6 +37,9 @@ const FIELD_IDS: Record<keyof FormState, string> = {
   projectTitle: 'request-project-title',
   purpose: 'request-purpose',
   datasetIds: 'request-datasets',
+  shareOnHome: 'request-share-on-home',
+  publicTitle: 'request-public-title',
+  publicDescription: 'request-public-description',
 }
 
 export default function RequestAccessPage() {
@@ -53,6 +62,23 @@ export default function RequestAccessPage() {
     }))
   }
 
+  function toggleSharing(checked: boolean) {
+    setForm((current) => ({
+      ...current,
+      shareOnHome: checked,
+      publicTitle: checked ? current.publicTitle : '',
+      publicDescription: checked ? current.publicDescription : '',
+    }))
+    if (!checked) {
+      setErrors((current) => {
+        const next = { ...current }
+        delete next.publicTitle
+        delete next.publicDescription
+        return next
+      })
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
@@ -66,6 +92,12 @@ export default function RequestAccessPage() {
     if (!form.purpose.trim()) next.purpose = 'Enter the purpose of your research'
     else if (form.purpose.trim().length < 30) next.purpose = 'Use at least 30 characters'
     if (!form.datasetIds.length) next.datasetIds = 'Select at least one dataset'
+    if (form.shareOnHome) {
+      if (!form.publicTitle.trim()) next.publicTitle = 'Enter a public title'
+      if (!form.publicDescription.trim()) next.publicDescription = 'Enter a public description'
+      else if (form.publicDescription.trim().length < 30)
+        next.publicDescription = 'Use at least 30 characters'
+    }
 
     setErrors(next)
     const firstInvalid = (Object.keys(next) as Array<keyof FormState>)[0]
@@ -84,6 +116,9 @@ export default function RequestAccessPage() {
         projectTitle: form.projectTitle.trim(),
         purpose: form.purpose.trim(),
         datasetIds: form.datasetIds,
+        shareOnHome: form.shareOnHome,
+        publicTitle: form.shareOnHome ? form.publicTitle.trim() : undefined,
+        publicDescription: form.shareOnHome ? form.publicDescription.trim() : undefined,
       })
       setCreated(request)
     } catch (error) {
@@ -116,6 +151,17 @@ export default function RequestAccessPage() {
             <p className="flex items-center gap-2">
               Status <Pill tone="gold">{created.status}</Pill>
             </p>
+            {created.shareOnHome ? (
+              <>
+                <p>
+                  <Pill>Will be shown on Research home after approval</Pill>
+                </p>
+                <p>
+                  Your email and request will be visible to other researchers once the Verifier
+                  approves it. This cannot be changed.
+                </p>
+              </>
+            ) : null}
             <Button onClick={resetForm}>Submit another request</Button>
           </div>
         </Panel>
@@ -233,6 +279,88 @@ export default function RequestAccessPage() {
                 </p>
               ) : null}
             </fieldset>
+
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-start gap-2">
+                  <input
+                    id="request-share-on-home"
+                    type="checkbox"
+                    checked={form.shareOnHome}
+                    onChange={(event) => toggleSharing(event.target.checked)}
+                    aria-describedby="request-share-on-home-warning"
+                    className="mt-0.5 h-4 w-4 accent-electric-emerald"
+                  />
+                  <label htmlFor="request-share-on-home" className="text-sm text-paper">
+                    I agree to show my email and what I requested on Research home, so other
+                    researchers can contact me.
+                  </label>
+                </div>
+                <p id="request-share-on-home-warning" className="mt-1 text-[11px] text-warm-copper">
+                  Once you submit this request you cannot take this back. Leave this unticked if you
+                  do not want your email shown.
+                </p>
+              </div>
+
+              {form.shareOnHome ? (
+                <>
+                  <Input
+                    id="request-public-title"
+                    label="Public title (required)"
+                    required
+                    value={form.publicTitle}
+                    onChange={(event) => update('publicTitle', event.target.value)}
+                    error={errors.publicTitle}
+                  />
+
+                  <div>
+                    <label
+                      htmlFor="request-public-description"
+                      className="mb-1 block text-xs font-medium text-soft-sea-glass"
+                    >
+                      Public description (required)
+                    </label>
+                    <textarea
+                      id="request-public-description"
+                      rows={4}
+                      required
+                      minLength={30}
+                      value={form.publicDescription}
+                      onChange={(event) => update('publicDescription', event.target.value)}
+                      aria-invalid={errors.publicDescription ? true : undefined}
+                      aria-describedby={
+                        errors.publicDescription
+                          ? 'request-public-description-hint request-public-description-error'
+                          : 'request-public-description-hint'
+                      }
+                      className={`min-h-11 w-full rounded-[10px] border ${
+                        errors.publicDescription ? 'border-warm-copper' : 'border-atmospheric-teal'
+                      } bg-forest-shadow/70 px-3 py-2 text-sm text-paper placeholder:text-soft-sea-glass`}
+                    />
+                    <p
+                      id="request-public-description-hint"
+                      className="mt-1 text-[11px] text-soft-sea-glass"
+                    >
+                      This is shown to other researchers. Do not include personal details.
+                    </p>
+                    {errors.publicDescription ? (
+                      <p
+                        id="request-public-description-error"
+                        role="alert"
+                        className="mt-1 text-[11px] text-warm-copper"
+                      >
+                        {errors.publicDescription}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <p className="text-xs text-soft-sea-glass">
+                    Your email shown to other researchers:{' '}
+                    {form.email.trim() || 'Your email (enter it above)'}
+                  </p>
+                </>
+              ) : null}
+            </div>
 
             <Button type="submit" variant="primary" disabled={submitting}>
               {submitting ? 'Submitting…' : 'Submit request'}

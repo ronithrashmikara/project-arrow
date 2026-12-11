@@ -1,6 +1,7 @@
+import { Link } from 'react-router-dom'
 import { GlassCard, Panel, Pill } from '../../components/ui'
 import { PageHeader } from '../../components/PageHeader'
-import { catalogue } from './catalogue'
+import { recentResearch } from './recentResearch'
 
 export default function ResearchHomePage() {
   return (
@@ -19,25 +20,36 @@ export default function ResearchHomePage() {
       </Panel>
 
       <section className="space-y-4">
-        <h2 className="text-sm font-semibold text-paper">Data catalogue</h2>
+        <h2 className="text-sm font-semibold text-paper">Recent research</h2>
         <ul className="grid gap-4 lg:grid-cols-2">
-          {catalogue.map((dataset) => (
-            <li key={dataset.id}>
+          {recentResearch.map((item) => (
+            <li key={item.id}>
               <GlassCard as="article" className="h-full px-5 py-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <h3 className="text-sm font-semibold text-paper">{dataset.name}</h3>
-                  <Pill>k ≥ {dataset.kThreshold}</Pill>
+                  <h3 className="text-sm font-semibold text-paper">
+                    <Link
+                      to={`/research/posts/${item.id}`}
+                      className="underline-offset-4 hover:underline"
+                    >
+                      {item.title}
+                    </Link>
+                  </h3>
+                  <Pill>
+                    {item.datasetName} · {item.releaseVersion}
+                  </Pill>
                 </div>
-                <p className="mt-2 text-xs leading-[18px] text-soft-sea-glass">
-                  {dataset.description}
-                </p>
-                <div className="mt-4 flex items-center justify-between text-xs text-soft-sea-glass">
-                  <span>Rows</span>
-                  <span className="text-paper tabular-nums">{dataset.rows.toLocaleString()}</span>
-                </div>
-                <p className="mt-2 break-all font-mono text-[11px] text-soft-sea-glass">
-                  SHA-256 {dataset.sha256}
-                </p>
+                <p className="mt-1 text-xs text-soft-sea-glass">{item.institution}</p>
+                <p className="mt-2 text-xs leading-[18px] text-soft-sea-glass">{item.summary}</p>
+                <time
+                  dateTime={item.publishedOn}
+                  className="mt-4 block text-xs text-soft-sea-glass"
+                >
+                  {new Date(item.publishedOn).toLocaleDateString('en-GB', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </time>
               </GlassCard>
             </li>
           ))}

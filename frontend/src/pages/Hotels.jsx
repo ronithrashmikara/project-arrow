@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { DataTable, PageHeader, Panel, RecordDetails, Status } from '../components/AdminUi'
+import { ActionLink, DataTable, PageActions, PageHeader, Panel, RecordDetails, ResourceNotice, Status } from '../components/AdminUi'
 import CreateForm from '../components/CreateForm'
 import { request } from '../lib/api'
 import { useResource } from '../lib/useResource'
@@ -44,14 +44,16 @@ export default function Hotels() {
   const hotels = useResource(path)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
-  const [params] = useSearchParams()
-  const [selectedId, setSelectedId] = useState(() => Number(params.get("hotelId")) || null)
+  const [params, setParams] = useSearchParams()
+  const selectedId = Number(params.get("hotelId")) || null
+  const view = params.get("view") || (selectedId ? "details" : "list")
   const records = hotels.data ?? []
   const rows = records.filter((hotel) => (!statusFilter || hotel.status === statusFilter)
     && [hotel.hotel_name, hotel.registration_number, hotel.district]
       .some((value) => (value ?? '').toLowerCase().includes(query.trim().toLowerCase())))
   const selected = records.find((hotel) => hotel.id === selectedId)
   const [message, setMessage] = useState('')
+  const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
   const columns = [
     { key: 'hotel_name', label: 'Hotel' },
@@ -71,11 +73,12 @@ export default function Hotels() {
         </select>
       ),
     },
-    { key: 'details', label: 'Details', render: (hotel) => <button onClick={() => setSelectedId(hotel.id)}>View hotel</button> },
+    { key: 'details', label: 'Details', render: (hotel) => <ActionLink to={`/hotels?hotelId=${hotel.id}`}>View hotel</ActionLink> },
   ]
 
   async function updateStatus(id, status) {
     setPending(true)
+    setNotice('')
     setMessage('')
     try {
       await request(`${path}/${id}/status`, { method: 'PATCH', body: { status } })
@@ -87,9 +90,57 @@ export default function Hotels() {
     }
   }
 
+  function saved(text) {
+    setNotice(text)
+    hotels.reload()
+    setParams({}, { replace: true })
+  }
+
+  if (view === 'new') return <>
+    <PageHeader title="Register a hotel" description="Create a new hotel record.">
+      <PageActions><ActionLink to="/hotels">Back to hotels</ActionLink></PageActions>
+    </PageHeader>
+    <Panel title="Hotel registration">
+      <CreateForm fields={fields} path={path} prefix="hotel" label="Register hotel" transform={hotelPayload} onCreated={() => saved('Hotel registered successfully.')} />
+    </Panel>
+  </>
+
+  if (view === 'verify' || view === 'details') return <>
+    <PageHeader title={view === 'verify' ? 'SLTDA registration verification' : 'Hotel details'} description={selected?.hotel_name || 'Review hotel registration information.'}>
+      <PageActions>
+        <ActionLink to="/hotels">Back to hotels</ActionLink>
+        {selected && view === 'details' && <ActionLink primary to={`/hotels?view=verify&hotelId=${selected.id}`}>Record SLTDA check</ActionLink>}
+        {selected && view === 'verify' && <ActionLink to={`/hotels?hotelId=${selected.id}`}>Hotel details</ActionLink>}
+      </PageActions>
+    </PageHeader>
+    {!selected ? <Panel title="Hotel"><ResourceNotice resource={hotels} /></Panel>
+      : view === 'verify' ? <Panel title="Record SLTDA registration check">
+          <p className="empty">Compare the hotel's registration with the SLTDA record or certificate, then record the outcome and evidence reference.</p>
+          <CreateForm key={selected.id} fields={verificationFields}
+            path={`${path}/${selected.id}/registration-verification`} method="PATCH" prefix="hotel-verification"
+            label="Save registration check" transform={verificationPayload}
+            initialValues={{
+              registration_number: selected.registration_number,
+              status: selected.registration_verification_status === 'FAILED' ? 'FAILED' : 'VERIFIED',
+              reference: selected.registration_verification_reference,
+              valid_to: selected.registration_valid_to,
+            }}
+            resetOnSuccess={false} onCreated={() => saved('Registration check saved.')} />
+        </Panel> : <Panel title="Registration details">
+          <RecordDetails fields={[['Hotel', selected.hotel_name], ['Status', selected.status],
+            ['Registration', selected.registration_number], ['District', selected.district], ['Email', selected.email],
+            ['Phone', selected.phone], ['Hotel type', selected.hotel_type], ['Rooms', selected.room_count],
+            ['Registration check', selected.registration_verification_status], ['Evidence reference', selected.registration_verification_reference],
+            ['Checked at', selected.registration_checked_at ? new Date(selected.registration_checked_at).toLocaleString() : null],
+            ['Valid to', selected.registration_valid_to]]} />
+        </Panel>}
+  </>
+
   return (
     <>
-      <PageHeader title="Hotels" description="Register hotels and manage their approval status." />
+      <PageHeader title="Hotels" description="Register hotels and manage their approval status.">
+        <PageActions><ActionLink primary to="/hotels?view=new">+ Register hotel</ActionLink></PageActions>
+      </PageHeader>
       <Panel title="Hotel records">
         <div className="filters">
           <label>Search hotels<input value={query} onChange={(event) => setQuery(event.target.value)} /></label>
@@ -101,37 +152,9 @@ export default function Hotels() {
           </label>
         </div>
         {message && <p className="error" role="alert">{message}</p>}
+        {notice && <p role="status">{notice}</p>}
         <DataTable resource={{ ...hotels, data: rows }} columns={columns}
           empty={records.length ? 'No hotels match the filters.' : 'No hotels have been registered.'} />
-      </Panel>
-      {selected && (
-        <Panel title="Hotel details">
-          <RecordDetails fields={[['Hotel', selected.hotel_name], ['Status', selected.status],
-            ['Registration', selected.registration_number], ['District', selected.district], ['Email', selected.email],
-            ['Phone', selected.phone], ['Hotel type', selected.hotel_type], ['Rooms', selected.room_count],
-            ['Registration check', selected.registration_verification_status], ['Evidence reference', selected.registration_verification_reference],
-            ['Checked at', selected.registration_checked_at ? new Date(selected.registration_checked_at).toLocaleString() : null],
-            ['Valid to', selected.registration_valid_to]]} />
-          <button className="cancel-action" onClick={() => setSelectedId(null)}>Close hotel details</button>
-        </Panel>
-      )}
-      {selected && (
-        <Panel title="Record SLTDA registration check">
-          <p className="empty">Compare the hotel's registration with the SLTDA record or certificate, then record the outcome and evidence reference.</p>
-          <CreateForm key={`${selected.id}-${selected.registration_checked_at}`} fields={verificationFields}
-            path={`${path}/${selected.id}/registration-verification`} method="PATCH" prefix="hotel-verification"
-            label="Save registration check" transform={verificationPayload}
-            initialValues={{
-              registration_number: selected.registration_number,
-              status: selected.registration_verification_status === 'FAILED' ? 'FAILED' : 'VERIFIED',
-              reference: selected.registration_verification_reference,
-              valid_to: selected.registration_valid_to,
-            }}
-            resetOnSuccess={false} onCreated={hotels.reload} />
-        </Panel>
-      )}
-      <Panel title="Register a hotel">
-        <CreateForm fields={fields} path={path} prefix="hotel" label="Register hotel" transform={hotelPayload} onCreated={hotels.reload} />
       </Panel>
     </>
   )

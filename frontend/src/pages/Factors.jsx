@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { DataTable, PageHeader, Panel, RecordDetails, Status } from '../components/AdminUi'
+import { useSearchParams } from 'react-router-dom'
+import { ActionLink, DataTable, PageActions, PageHeader, Panel, RecordDetails, ResourceNotice, Status } from '../components/AdminUi'
 import CreateForm from '../components/CreateForm'
 import ReferenceFactors from '../components/ReferenceFactors'
 import { request } from '../lib/api'
@@ -220,8 +221,10 @@ export default function Factors() {
   const factors = useResource(path)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
-  const [selectedId, setSelectedId] = useState(null)
-  const [editor, setEditor] = useState(null)
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') || 'list'
+  const selectedId = Number(params.get('factorId')) || null
+  const [notice, setNotice] = useState('')
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState(false)
   const rows = factors.data ?? []
@@ -233,10 +236,10 @@ export default function Factors() {
 
   async function changeStatus(row, action) {
     setPending(true)
+    setNotice('')
     setMessage('')
     try {
       await request(`${path}/${row.id}/${action}`, { method: 'PATCH' })
-      if (editor?.factor.id === row.id) setEditor(null)
       factors.reload()
     } catch (error) {
       setMessage(error.message)
@@ -245,15 +248,10 @@ export default function Factors() {
     }
   }
 
-  function openEditor(mode, factor) {
-    setSelectedId(factor.id)
-    setEditor({ mode, factor })
-  }
-
-  function saveFactor(factor) {
-    setEditor(null)
-    setSelectedId(factor.id)
+  function saveFactor() {
+    setNotice('Factor saved successfully.')
     factors.reload()
+    setParams({}, { replace: true })
   }
 
   const columns = [
@@ -267,8 +265,8 @@ export default function Factors() {
       label: 'Actions',
       render: (row) => (
         <div className="row-actions">
-          <button onClick={() => { setSelectedId(row.id); setEditor(null) }}>Details</button>
-          {row.status === 'DRAFT' && <button onClick={() => openEditor('edit', row)}>Edit draft</button>}
+          <ActionLink to={`/factors?view=details&factorId=${row.id}`}>Details</ActionLink>
+          {row.status === 'DRAFT' && <ActionLink to={`/factors?view=edit&factorId=${row.id}`}>Edit draft</ActionLink>}
           {row.status === 'DRAFT' && (
             <button disabled={pending} aria-label={`Approve ${row.factor_code} version ${row.version}`}
               onClick={() => changeStatus(row, 'approve')}>Approve</button>
@@ -276,19 +274,53 @@ export default function Factors() {
           {row.status === 'APPROVED' && (
             <button disabled={pending} onClick={() => changeStatus(row, 'deactivate')}>Deactivate</button>
           )}
-          {row.status !== 'DRAFT' && <button onClick={() => openEditor('version', row)}>New version</button>}
+          {row.status !== 'DRAFT' && <ActionLink to={`/factors?view=version&factorId=${row.id}`}>New version</ActionLink>}
         </div>
       ),
     },
   ]
 
-  const nextVersion = editor?.mode === 'version' ? Math.max(...rows
-    .filter((row) => row.factor_code === editor.factor.factor_code).map((row) => row.version), editor.factor.version) + 1 : null
+  const nextVersion = selection ? Math.max(...rows
+    .filter((row) => row.factor_code === selection.factor_code).map((row) => row.version), selection.version) + 1 : null
   const versionFields = newFields.map((field) => field.name === 'factor_code' ? { ...field, readOnly: true } : field)
+
+  const back = <PageActions><ActionLink to="/factors">Back to factor library</ActionLink></PageActions>
+  if (view === 'calculate') return <>
+    <PageHeader title="Emission calculator" description="Calculate emissions using an approved, date-valid factor.">{back}</PageHeader>
+    {factors.loading || factors.error ? <Panel title="Approved factors"><ResourceNotice resource={factors} /></Panel> : <Calculation factors={rows} />}
+  </>
+  if (view === 'catalog') return <>
+    <PageHeader title="Reference factor catalog" description="Import source-backed candidates as drafts.">{back}</PageHeader>
+    <ReferenceFactors factors={rows} onImported={factors.reload} />
+  </>
+  if (view === 'new') return <>
+    <PageHeader title="New emission factor" description="Create a draft factor for review and approval.">{back}</PageHeader>
+    <Panel title="Add a draft factor">
+      <CreateForm fields={newFields} path={path} prefix="factor" label="Save draft" transform={newFactorPayload} onCreated={saveFactor} />
+    </Panel>
+  </>
+  if (['edit', 'version', 'details'].includes(view)) return <>
+    <PageHeader title={view === 'edit' ? 'Edit emission factor' : view === 'version' ? 'New factor version' : 'Emission factor details'} description={selection?.factor_name || 'Review factor information.'}>{back}</PageHeader>
+    {!selection ? <Panel title="Factor"><ResourceNotice resource={factors} /></Panel>
+      : view === 'edit' && selection.status === 'DRAFT' ? <Panel title="Edit draft factor">
+        <CreateForm key={selection.id} fields={metadataFields} path={`${path}/${selection.id}`} method="PATCH"
+          prefix="edit-factor" label="Save changes" transform={factorPayload} initialValues={selection} onCreated={saveFactor} />
+      </Panel> : view === 'version' && selection.status !== 'DRAFT' ? <Panel title="Create a new factor version">
+        <CreateForm key={selection.id} fields={versionFields} path={path}
+          prefix="version-factor" label="Save new version as draft" transform={newFactorPayload}
+          initialValues={{ ...selection, factor_code: selection.factor_code.trim(), version: nextVersion }} onCreated={saveFactor} />
+      </Panel> : <Panel title="Factor details"><FactorDetails factor={selection} /></Panel>}
+  </>
 
   return (
     <>
-      <PageHeader title="Emission factors" description="Manage the approved factors used by the GHG engine." />
+      <PageHeader title="Emission factors" description="Manage the approved factors used by the GHG engine.">
+        <PageActions>
+          <ActionLink primary to="/factors?view=calculate">Calculate emissions</ActionLink>
+          <ActionLink to="/factors?view=new">+ Add factor</ActionLink>
+          <ActionLink to="/factors?view=catalog">Reference catalog</ActionLink>
+        </PageActions>
+      </PageHeader>
       <Panel title="Factor library">
         <div className="filters">
           <label>Search factors<input value={query} onChange={(event) => setQuery(event.target.value)} /></label>
@@ -299,30 +331,10 @@ export default function Factors() {
           </label>
         </div>
         {message && <p className="error" role="alert">{message}</p>}
+        {notice && <p role="status">{notice}</p>}
         <DataTable resource={{ ...factors, data: filtered }} columns={columns}
           empty={rows.length ? 'No factors match the filters.' : 'No emission factors have been added.'} />
       </Panel>
-      {selection && <Panel title="Factor details"><FactorDetails factor={selection} /></Panel>}
-      {editor?.mode === 'edit' && (
-        <Panel title="Edit draft factor">
-          <CreateForm key={editor.factor.id} fields={metadataFields} path={`${path}/${editor.factor.id}`} method="PATCH"
-            prefix="edit-factor" label="Save changes" transform={factorPayload} initialValues={editor.factor} onCreated={saveFactor} />
-          <button className="cancel-action" onClick={() => setEditor(null)}>Cancel edit</button>
-        </Panel>
-      )}
-      {editor?.mode === 'version' && (
-        <Panel title="Create a new factor version">
-          <CreateForm key={editor.factor.id} fields={versionFields} path={path}
-            prefix="version-factor" label="Save new version as draft" transform={newFactorPayload}
-            initialValues={{ ...editor.factor, factor_code: editor.factor.factor_code.trim(), version: nextVersion }} onCreated={saveFactor} />
-          <button className="cancel-action" onClick={() => setEditor(null)}>Cancel new version</button>
-        </Panel>
-      )}
-      <ReferenceFactors factors={rows} onImported={saveFactor} />
-      <Panel title="Add a draft factor">
-        <CreateForm fields={newFields} path={path} prefix="factor" label="Save draft" transform={newFactorPayload} onCreated={saveFactor} />
-      </Panel>
-      <Calculation factors={rows} />
     </>
   )
 }

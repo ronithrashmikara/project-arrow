@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { PageHeader, Panel, Status } from '../components/AdminUi'
+import { ActionLink, PageActions, PageHeader, Panel, Status } from '../components/AdminUi'
 import { useResource } from '../lib/useResource'
 
 const resources = [
@@ -29,7 +29,12 @@ export default function Dashboard() {
   return (
     <>
       <PageHeader title="Admin overview" description="Manage hotel records, emission factors, and peer groups.">
-        <button onClick={() => { health.reload(); monitoring.reload() }}>Refresh status</button>
+        <PageActions>
+          <ActionLink primary to="/factors?view=calculate">Calculate emissions</ActionLink>
+          <ActionLink to="/classifier">Smart classifier</ActionLink>
+          <ActionLink to="/hotels?view=new">+ Register hotel</ActionLink>
+          <button onClick={() => { health.reload(); monitoring.reload() }}>Refresh status</button>
+        </PageActions>
       </PageHeader>
       <div className="metric-grid">
         {resources.map(([label, to, path]) => <Metric key={path} label={label} to={to} path={path} />)}

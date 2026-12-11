@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { DataTable, PageHeader, Panel, Status } from '../components/AdminUi'
+import { useSearchParams } from 'react-router-dom'
+import { ActionLink, DataTable, PageActions, PageHeader, Panel, ResourceNotice, Status } from '../components/AdminUi'
 import { request } from '../lib/api'
 import { useResource } from '../lib/useResource'
 
@@ -10,15 +11,11 @@ function needsHotel(role) {
   return role === 'OWNER' || role === 'REPRESENTATIVE'
 }
 
-function UserManagement() {
-  const users = useResource('/admin/users')
+function RoleAssignmentForm({ initial, onSaved }) {
   const hotels = useResource('/admin/hotels')
-  const session = useResource('/auth/session')
-  const [form, setForm] = useState(empty)
-  const [search, setSearch] = useState('')
+  const [form, setForm] = useState(initial)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
 
   function change(event) {
     const { name, value } = event.target
@@ -27,16 +24,48 @@ function UserManagement() {
 
   async function save(event) {
     event.preventDefault()
-    setPending(true); setError(''); setMessage('')
+    setPending(true); setError('')
     try {
       await request('/admin/users', { method: 'POST', body: {
         user_id: form.user_id.trim(), role: form.role, hotel_id: needsHotel(form.role) ? Number(form.hotel_id) : null,
       } })
       setForm(empty)
-      setMessage('Role assignment saved.')
-      users.reload()
+      onSaved()
     } catch (failure) { setError(failure.message) } finally { setPending(false) }
   }
+
+  return (
+      <Panel title="Assign or update a role">
+        <form onSubmit={save}>
+          <div className="form-grid">
+            <label>Existing Supabase user ID<input name="user_id" value={form.user_id} onChange={change} required /></label>
+            <label>Role<select name="role" aria-label="Role" value={form.role} onChange={change}>
+              {roleNames.map((role) => <option key={role}>{role}</option>)}
+            </select></label>
+            {needsHotel(form.role) && <label>Hotel tenant<select name="hotel_id" aria-label="Hotel tenant" value={form.hotel_id} onChange={change} required>
+              <option value="">Select hotel</option>
+              {(hotels.data ?? []).map((hotel) => <option key={hotel.id} value={hotel.id}>{hotel.hotel_name} (#{hotel.id})</option>)}
+            </select></label>}
+          </div>
+          {error && <p role="alert" className="error">{error}</p>}
+          {hotels.error && needsHotel(form.role) && <p role="alert" className="error">{hotels.error}</p>}
+          <button className="primary" disabled={pending}>{pending ? 'Saving…' : 'Save role assignment'}</button>
+        </form>
+      </Panel>
+  )
+}
+
+function UserManagement() {
+  const users = useResource('/admin/users')
+  const session = useResource('/auth/session')
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') || 'list'
+  const editingId = params.get('userId')
+  const edited = (users.data ?? []).find((row) => row.user_id === editingId)
+  const [search, setSearch] = useState('')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
 
   async function status(row) {
     setPending(true); setError(''); setMessage('')
@@ -57,38 +86,34 @@ function UserManagement() {
     { key: 'actions', label: 'Actions', render: (row) =>
       row.user_id === session.data?.user_id ? 'Current administrator' : (
         <div className="row-actions">
-          <button disabled={pending} onClick={() => setForm({ user_id: row.user_id, role: row.role, hotel_id: row.hotel_id ? String(row.hotel_id) : '' })}>Edit role</button>
+          <ActionLink to={`/users?view=assign&userId=${encodeURIComponent(row.user_id)}`}>Edit role</ActionLink>
           <button disabled={pending} onClick={() => status(row)}>{row.is_active ? 'Disable access' : 'Enable access'}</button>
         </div>
       ),
     },
   ]
 
+  if (view === 'assign') return <>
+    <PageHeader title={editingId ? 'Edit user role' : 'Assign a user role'} description="Use an existing Supabase Auth account.">
+      <PageActions><ActionLink to="/users">Back to users</ActionLink></PageActions>
+    </PageHeader>
+    {editingId && !edited ? <Panel title="User assignment"><ResourceNotice resource={users} /></Panel>
+      : edited?.user_id && edited.user_id === session.data?.user_id ? <Panel title="User assignment"><p>You cannot change your own role.</p></Panel>
+      : <RoleAssignmentForm key={editingId || 'new'} initial={edited ? { user_id: edited.user_id, role: edited.role, hotel_id: edited.hotel_id ? String(edited.hotel_id) : '' } : empty}
+        onSaved={() => { setMessage('Role assignment saved.'); setError(''); users.reload(); setParams({}, { replace: true }) }} />}
+  </>
   return (
     <>
-      <PageHeader title="Users & roles" description="Assign existing Auth accounts to Project Arrow roles and hotel tenants." />
+      <PageHeader title="Users & roles" description="Assign existing Auth accounts to Project Arrow roles and hotel tenants.">
+        <PageActions><ActionLink primary to="/users?view=assign">+ Assign role</ActionLink></PageActions>
+      </PageHeader>
       <Panel title="Role assignments">
         <div className="filters"><label>Search users<input value={search} onChange={(event) => setSearch(event.target.value)} /></label></div>
         {error && <p className="error" role="alert">{error}</p>}
         {message && <p role="status">{message}</p>}
         <DataTable resource={{ ...users, data: rows }} columns={columns} empty="No matching role assignments." />
       </Panel>
-      <Panel title="Assign or update a role">
-        <form onSubmit={save}>
-          <div className="form-grid">
-            <label>Existing Supabase user ID<input name="user_id" value={form.user_id} onChange={change} required /></label>
-            <label>Role<select name="role" aria-label="Role" value={form.role} onChange={change}>
-              {roleNames.map((role) => <option key={role}>{role}</option>)}
-            </select></label>
-            {needsHotel(form.role) && <label>Hotel tenant<select name="hotel_id" aria-label="Hotel tenant" value={form.hotel_id} onChange={change} required>
-              <option value="">Select hotel</option>
-              {(hotels.data ?? []).map((hotel) => <option key={hotel.id} value={hotel.id}>{hotel.hotel_name} (#{hotel.id})</option>)}
-            </select></label>}
-          </div>
-          {hotels.error && needsHotel(form.role) && <p role="alert" className="error">{hotels.error}</p>}
-          <button className="primary" disabled={pending}>{pending ? 'Saving…' : 'Save role assignment'}</button>
-        </form>
-      </Panel>
+
     </>
   )
 }

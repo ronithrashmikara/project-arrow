@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+
 export function PageHeader({ title, description, children }) {
   return (
     <header className="page-header">
@@ -5,6 +7,20 @@ export function PageHeader({ title, description, children }) {
       {children}
     </header>
   )
+}
+
+export function PageActions({ children }) {
+  return <div className="page-actions">{children}</div>
+}
+
+export function ActionLink({ to, primary = false, children }) {
+  return <Link to={to} className={primary ? 'action-link action-primary' : 'action-link'}>{children}</Link>
+}
+
+export function ResourceNotice({ resource, missing = 'Record not found.' }) {
+  if (resource.loading) return <p role="status">Loading…</p>
+  if (resource.error) return <p className="error" role="alert">{resource.error} <button onClick={resource.reload}>Retry</button></p>
+  return <p className="empty">{missing}</p>
 }
 
 export function Panel({ title, children }) {

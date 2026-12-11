@@ -7,7 +7,7 @@ import PathwayPage from './features/policy/PathwayPage'
 import ReportPage from './features/policy/ReportPage'
 import SegmentsTrendsPage from './features/policy/SegmentsTrendsPage'
 import { ConsentLedgerPage } from './features/consent'
-import { ResearchHomePage } from './features/research'
+import { ResearchHomePage, RequestAccessPage } from './features/research'
 
 const NAV_ITEMS = [
   { to: '/policy', label: 'National overview', end: true },
@@ -22,7 +22,13 @@ const NAV_ITEMS = [
 
 const NAV_GROUPS = [
   { title: 'Policy sections', items: NAV_ITEMS },
-  { title: 'Research sections', items: [{ to: '/research', label: 'Research home' }] },
+  {
+    title: 'Research sections',
+    items: [
+      { to: '/research', label: 'Research home', end: true },
+      { to: '/research/request', label: 'Request access' },
+    ],
+  },
 ]
 
 export default function App() {
@@ -118,6 +124,7 @@ export default function App() {
             <Route path="/policy/pathway" element={<PathwayPage />} />
             <Route path="/policy/consent-ledger" element={<ConsentLedgerPage />} />
             <Route path="/research" element={<ResearchHomePage />} />
+            <Route path="/research/request" element={<RequestAccessPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>

@@ -1,0 +1,72 @@
+name: project-arrow-admin-demo
+
+services:
+  database:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: arrow_demo
+      POSTGRES_USER: arrow_demo
+      POSTGRES_PASSWORD: ${ARROW_DEMO_DB_PASSWORD:?Set ARROW_DEMO_DB_PASSWORD in .env.docker}
+    volumes:
+      - arrow-data:/var/lib/postgresql/data
+      - ./backend/tests/integration/schema_fixture.sql:/docker-entrypoint-initdb.d/010_schema.sql:ro
+      - ./backend/sql/020_factor_versions.sql:/docker-entrypoint-initdb.d/020_factors.sql:ro
+      - ./backend/sql/030_registration_audit.sql:/docker-entrypoint-initdb.d/030_registration_audit.sql:ro
+      - ./backend/sql/040_access_management.sql:/docker-entrypoint-initdb.d/040_access_management.sql:ro
+      - ./backend/sql/050_admin_security.sql:/docker-entrypoint-initdb.d/050_admin_security.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U arrow_demo -d arrow_demo"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    environment:
+      DB_HOST: database
+      DB_PORT: "5432"
+      DB_NAME: arrow_demo
+      DB_USER: arrow_demo
+      DB_PASSWORD: ${ARROW_DEMO_DB_PASSWORD:?Set ARROW_DEMO_DB_PASSWORD in .env.docker}
+      ARROW_AUTH_MODE: prototype
+      ARROW_ALLOWED_ORIGINS: http://127.0.0.1:8080
+    depends_on:
+      database:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 10
+
+  web:
+    build: ./frontend
+    # Nginx reaches the loopback-only prototype API in the same network namespace.
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_healthy
+
+  backup:
+    image: postgres:16
+    environment:
+      PGHOST: database
+      PGPORT: "5432"
+      PGDATABASE: arrow_demo
+      PGUSER: arrow_demo
+      PGPASSWORD: ${ARROW_DEMO_DB_PASSWORD:?Set ARROW_DEMO_DB_PASSWORD in .env.docker}
+      BACKUP_INTERVAL_SECONDS: "86400"
+      BACKUP_DIR: /backups
+    volumes:
+      - arrow-backups:/backups
+      - ./ops:/ops:ro
+    entrypoint: ["/bin/sh", "/ops/backup-loop.sh"]
+    depends_on:
+      database:
+        condition: service_healthy
+
+volumes:
+  arrow-data:
+  arrow-backups:

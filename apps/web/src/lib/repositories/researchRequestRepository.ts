@@ -34,6 +34,7 @@ export interface ResearchRequestRepository {
     data: Omit<ResearchRequest, 'id' | 'status' | 'createdAt'>,
   ): Promise<ResearchRequest>;
   update(id: string, updates: EditableRequestFields): Promise<ResearchRequest>;
+  cancel(id: string): Promise<ResearchRequest>;
 }
 
 export class InMemoryResearchRequestRepository implements ResearchRequestRepository {
@@ -83,6 +84,17 @@ export class InMemoryResearchRequestRepository implements ResearchRequestReposit
       }
     }
 
+    return { ...request };
+  }
+
+  async cancel(id: string): Promise<ResearchRequest> {
+    const request = this.requests.find((item) => item.id === id);
+    if (!request) throw new Error('Request not found');
+    if (request.status !== 'Pending') {
+      throw new Error('Only pending requests can be cancelled');
+    }
+
+    request.status = 'Cancelled';
     return { ...request };
   }
 }

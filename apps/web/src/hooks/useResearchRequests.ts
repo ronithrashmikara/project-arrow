@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   researchRequestRepo,
   type ResearchRequest,
@@ -9,25 +9,21 @@ export function useResearchRequests() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    let cancelled = false
-
-    researchRequestRepo
-      .list()
-      .then((data) => {
-        if (!cancelled) setRequests(data)
-      })
-      .catch((err: Error) => {
-        if (!cancelled) setError(err.message)
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
-    return () => {
-      cancelled = true
+  const reload = useCallback(async () => {
+    setError(null)
+    try {
+      const data = await researchRequestRepo.list()
+      setRequests(data)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load requests.')
+    } finally {
+      setLoading(false)
     }
   }, [])
 
-  return { requests, loading, error }
+  useEffect(() => {
+    void reload()
+  }, [reload])
+
+  return { requests, loading, error, reload }
 }

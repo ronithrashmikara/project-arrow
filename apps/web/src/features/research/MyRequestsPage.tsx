@@ -1,11 +1,42 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { EmptyState, ErrorBox, GlassCard, Pill, Spinner } from '../../components/ui'
+import { Button, EmptyState, ErrorBox, GlassCard, Modal, Pill, Spinner } from '../../components/ui'
 import { PageHeader } from '../../components/PageHeader'
 import { useResearchRequests } from '../../hooks/useResearchRequests'
+import {
+  researchRequestRepo,
+  type ResearchRequest,
+} from '../../lib/repositories/researchRequestRepository'
 import { catalogue } from './catalogue'
 
 export default function MyRequestsPage() {
-  const { requests, loading, error } = useResearchRequests()
+  const { requests, loading, error, reload } = useResearchRequests()
+  const [cancelTarget, setCancelTarget] = useState<ResearchRequest | null>(null)
+  const [cancelling, setCancelling] = useState(false)
+  const [cancelError, setCancelError] = useState<string | null>(null)
+  const [cancelledMessage, setCancelledMessage] = useState(false)
+
+  function openCancel(request: ResearchRequest) {
+    setCancelledMessage(false)
+    setCancelError(null)
+    setCancelTarget(request)
+  }
+
+  async function handleCancel() {
+    if (!cancelTarget) return
+    setCancelling(true)
+    try {
+      await researchRequestRepo.cancel(cancelTarget.id)
+      setCancelTarget(null)
+      setCancelledMessage(true)
+      await reload()
+    } catch (err) {
+      setCancelTarget(null)
+      setCancelError(err instanceof Error ? err.message : 'Could not cancel the request.')
+    } finally {
+      setCancelling(false)
+    }
+  }
 
   if (loading) return <Spinner label="Loading requests" />
   if (error) return <ErrorBox message={error} />
@@ -13,6 +44,13 @@ export default function MyRequestsPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="My requests" subtitle="Track the status of your access requests." />
+
+      {cancelError ? <ErrorBox message={cancelError} /> : null}
+      {cancelledMessage ? (
+        <p role="status" className="text-sm text-soft-sea-glass">
+          Request cancelled.
+        </p>
+      ) : null}
 
       {requests.length === 0 ? (
         <div className="space-y-4">
@@ -62,7 +100,7 @@ export default function MyRequestsPage() {
                     ) : null}
                   </div>
                   {request.status === 'Pending' ? (
-                    <div className="mt-3">
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
                       <Link
                         to={`/research/requests/${request.id}/edit`}
                         aria-label={`Edit ${request.projectTitle}`}
@@ -70,6 +108,14 @@ export default function MyRequestsPage() {
                       >
                         Edit
                       </Link>
+                      <Button
+                        variant="ghost"
+                        className="text-warm-copper"
+                        aria-label={`Cancel ${request.projectTitle}`}
+                        onClick={() => openCancel(request)}
+                      >
+                        Cancel request
+                      </Button>
                     </div>
                   ) : null}
                 </GlassCard>
@@ -78,6 +124,32 @@ export default function MyRequestsPage() {
           })}
         </ul>
       )}
+
+      <Modal
+        open={cancelTarget !== null}
+        title="Cancel this request?"
+        onClose={() => {
+          if (!cancelling) setCancelTarget(null)
+        }}
+      >
+        <div className="space-y-3 text-sm text-soft-sea-glass">
+          <p>
+            Project: <span className="text-paper">{cancelTarget?.projectTitle}</span>
+          </p>
+          <p>
+            The request will be marked Cancelled and will not be reviewed. You can submit a new
+            request at any time.
+          </p>
+        </div>
+        <div className="mt-5 flex flex-wrap justify-end gap-3">
+          <Button onClick={() => setCancelTarget(null)} disabled={cancelling}>
+            Keep request
+          </Button>
+          <Button variant="primary" onClick={handleCancel} disabled={cancelling}>
+            {cancelling ? 'Cancelling…' : 'Yes, cancel request'}
+          </Button>
+        </div>
+      </Modal>
     </div>
   )
 }

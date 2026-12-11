@@ -14,12 +14,12 @@ from typing import Any
 
 from .repository import get_repository
 from .service import (
-    K_MIN_PROPERTIES,
     REPORTING_YEAR_START_MONTH,
     _rows_for_year,
     available_reporting_years,
     reporting_year,
 )
+from ..anonymisation import K_MIN, is_suppressed, pseudonymise
 
 PEAK_MONTHS = {12, 1, 2}
 
@@ -35,8 +35,6 @@ CATEGORY_GROUPS: dict[str, list[str]] = {
 CATEGORY_LOOKUP: dict[str, str] = {
     category: group for group, members in CATEGORY_GROUPS.items() for category in members
 }
-
-PSEUDONYM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 
 def _quartiles(values: list[float]) -> dict[str, float]:
@@ -118,14 +116,6 @@ def property_records(year: str | None = None) -> list[dict[str, Any]]:
     return records
 
 
-def _pseudonym(property_id: str) -> str:
-    """Stable, non-reversible display name - e.g. 'Property H-42'."""
-    digest = hashlib.sha256(property_id.encode("utf-8")).digest()
-    letter = PSEUDONYM_ALPHABET[digest[0] % len(PSEUDONYM_ALPHABET)]
-    number = 10 + (int.from_bytes(digest[1:3], "big") % 89)
-    return f"Property {letter}-{number}"
-
-
 def overview(year: str | None = None) -> dict[str, Any]:
     """Headline KPIs for the national overview cards."""
     rows = _rows_for_year(year)
@@ -203,7 +193,7 @@ def district_stats(year: str | None = None) -> list[dict[str, Any]]:
         scope1 = sum(item["scope1_kg"] for item in group)
         scope2 = sum(item["scope2_kg"] for item in group)
         scope3 = sum(item["scope3_kg"] for item in group)
-        suppressed = len(group) < K_MIN_PROPERTIES
+        suppressed = is_suppressed(len(group))
         meta = districts.get(name, {})
         out.append(
             {
@@ -239,7 +229,7 @@ def category_stats(year: str | None = None) -> list[dict[str, Any]]:
     out = []
     for group_name, members in CATEGORY_GROUPS.items():
         items = grouped.get(group_name, [])
-        suppressed = len(items) < K_MIN_PROPERTIES
+        suppressed = is_suppressed(len(items))
         stats = _quartiles([item["kg_per_guest_night"] for item in items])
         out.append(
             {
@@ -335,7 +325,7 @@ def leaderboard(year: str | None = None) -> dict[str, Any]:
 
     entries: list[dict[str, Any]] = []
     for (category_group, size_band), members in groups.items():
-        if len(members) < K_MIN_PROPERTIES:
+        if is_suppressed(len(members)):
             continue  # whole group suppressed: k >= 5
         intensities = sorted(member["kg_per_guest_night"] for member in members)
         median = statistics.median(intensities)
@@ -350,7 +340,7 @@ def leaderboard(year: str | None = None) -> dict[str, Any]:
                 tier = "Needs improvement"
             entries.append(
                 {
-                    "pseudonym": _pseudonym(member["property_id"]),
+                    "pseudonym": pseudonymise(member["property_id"]),
                     "category_group": category_group,
                     "size_band": size_band,
                     "rank": rank,
@@ -365,7 +355,7 @@ def leaderboard(year: str | None = None) -> dict[str, Any]:
     return {
         "entries": entries,
         "groups": len({(entry["category_group"], entry["size_band"]) for entry in entries}),
-        "k_threshold": K_MIN_PROPERTIES,
+        "k_threshold": K_MIN,
     }
 
 

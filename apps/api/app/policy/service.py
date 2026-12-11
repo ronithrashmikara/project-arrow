@@ -1,7 +1,7 @@
 """Aggregation rules for the national policy dashboard.
 
 Privacy rules applied here (R5 / R6 responsibilities):
-  * A group with fewer than K_MIN_PROPERTIES contributing properties is
+  * A group with fewer than K_MIN contributing properties is
     suppressed and reported with `suppressed: true` so the UI can say
     "insufficient data" instead of leaking a small group.
   * Only verified submissions feed the national dashboard figures.
@@ -15,8 +15,7 @@ from collections import defaultdict
 from typing import Any
 
 from .repository import get_repository
-
-K_MIN_PROPERTIES = 5
+from ..anonymisation import K_MIN, is_suppressed
 
 # Reporting year runs April -> March, matching the client TTVC workbook.
 REPORTING_YEAR_START_MONTH = 4
@@ -75,7 +74,7 @@ def _finalise(bucket: dict[str, Any]) -> dict[str, Any]:
         "total_kg": round(total, 1),
         "property_count": len(bucket["properties"]),
         "kg_per_guest_night": round(total / guest_nights, 3) if guest_nights else 0.0,
-        "suppressed": len(bucket["properties"]) < K_MIN_PROPERTIES,
+        "suppressed": is_suppressed(len(bucket["properties"])),
     }
 
 

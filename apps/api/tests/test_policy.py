@@ -10,7 +10,8 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.policy.service import K_MIN_PROPERTIES, reporting_year
+from app.anonymisation import K_MIN
+from app.policy.service import reporting_year
 
 client = TestClient(app)
 
@@ -42,7 +43,7 @@ def test_summary_totals_are_consistent() -> None:
         body["scope1_kg"] + body["scope2_kg"] + body["scope3_kg"]
     )
     assert body["kg_per_guest_night"] > 0
-    assert body["property_count"] >= K_MIN_PROPERTIES
+    assert body["property_count"] >= K_MIN
 
 
 def pytest_approx(value: float) -> float:
@@ -61,7 +62,7 @@ def test_small_districts_are_suppressed() -> None:
             assert district["guest_nights"] == 0
             assert district["property_count"] == 0
         else:
-            assert district["property_count"] >= K_MIN_PROPERTIES
+            assert district["property_count"] >= K_MIN
 
 
 def test_gis_payload_never_leaks_suppressed_values() -> None:

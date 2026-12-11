@@ -15,6 +15,7 @@ export type ResearchRequest = {
 };
 
 export interface ResearchRequestRepository {
+  list(): Promise<ResearchRequest[]>;
   create(
     data: Omit<ResearchRequest, 'id' | 'status' | 'createdAt'>,
   ): Promise<ResearchRequest>;
@@ -23,6 +24,10 @@ export interface ResearchRequestRepository {
 export class InMemoryResearchRequestRepository implements ResearchRequestRepository {
   private requests: ResearchRequest[] = [];
   private nextId = 1;
+
+  async list(): Promise<ResearchRequest[]> {
+    return [...this.requests].reverse();
+  }
 
   async create(
     data: Omit<ResearchRequest, 'id' | 'status' | 'createdAt'>,

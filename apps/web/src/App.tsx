@@ -7,7 +7,7 @@ import PathwayPage from './features/policy/PathwayPage'
 import ReportPage from './features/policy/ReportPage'
 import SegmentsTrendsPage from './features/policy/SegmentsTrendsPage'
 import { ConsentLedgerPage } from './features/consent'
-import { PostDetailPage, ResearchHomePage, RequestAccessPage } from './features/research'
+import { MyRequestsPage, PostDetailPage, ResearchHomePage, RequestAccessPage } from './features/research'
 
 const NAV_ITEMS = [
   { to: '/policy', label: 'National overview', end: true },
@@ -27,6 +27,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/research', label: 'Research home', end: true },
       { to: '/research/request', label: 'Request access' },
+      { to: '/research/requests', label: 'My requests' },
     ],
   },
 ]
@@ -126,6 +127,7 @@ export default function App() {
             <Route path="/research" element={<ResearchHomePage />} />
             <Route path="/research/posts/:id" element={<PostDetailPage />} />
             <Route path="/research/request" element={<RequestAccessPage />} />
+            <Route path="/research/requests" element={<MyRequestsPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>

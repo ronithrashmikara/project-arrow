@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
-import { Button, ErrorBox, Input, Panel, Pill } from '../../components/ui'
+import { useNavigate } from 'react-router-dom'
+import { Button, ErrorBox, Input, Modal, Panel } from '../../components/ui'
 import { PageHeader } from '../../components/PageHeader'
-import { researchRequestRepo, type ResearchRequest } from '../../lib/repositories/researchRequestRepository'
+import { researchRequestRepo } from '../../lib/repositories/researchRequestRepository'
 import { catalogue } from './catalogue'
 
 type FormState = {
@@ -43,11 +44,13 @@ const FIELD_IDS: Record<keyof FormState, string> = {
 }
 
 export default function RequestAccessPage() {
+  const navigate = useNavigate()
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [errors, setErrors] = useState<FormErrors>({})
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
-  const [created, setCreated] = useState<ResearchRequest | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [submittedOpen, setSubmittedOpen] = useState(false)
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }))
@@ -106,10 +109,15 @@ export default function RequestAccessPage() {
       return
     }
 
+    setSubmitError(null)
+    setConfirmOpen(true)
+  }
+
+  async function handleConfirm() {
     setSubmitting(true)
     setSubmitError(null)
     try {
-      const request = await researchRequestRepo.create({
+      await researchRequestRepo.create({
         fullName: form.fullName.trim(),
         email: form.email.trim(),
         institution: form.institution.trim(),
@@ -120,19 +128,14 @@ export default function RequestAccessPage() {
         publicTitle: form.shareOnHome ? form.publicTitle.trim() : undefined,
         publicDescription: form.shareOnHome ? form.publicDescription.trim() : undefined,
       })
-      setCreated(request)
+      setConfirmOpen(false)
+      setSubmittedOpen(true)
     } catch (error) {
+      setConfirmOpen(false)
       setSubmitError(error instanceof Error ? error.message : 'Could not submit the request.')
     } finally {
       setSubmitting(false)
     }
-  }
-
-  function resetForm() {
-    setForm(EMPTY_FORM)
-    setErrors({})
-    setSubmitError(null)
-    setCreated(null)
   }
 
   return (
@@ -142,232 +145,252 @@ export default function RequestAccessPage() {
         subtitle="Tell us who you are and what you need. Requests are reviewed before any data is released."
       />
 
-      {created ? (
-        <Panel title="Request submitted">
-          <div className="space-y-4 text-sm text-soft-sea-glass">
-            <p>
-              Reference <span className="font-mono text-paper">{created.id}</span>
+      <Panel title="Access request">
+        {submitError ? (
+          <div className="mb-4">
+            <ErrorBox message={submitError} />
+          </div>
+        ) : null}
+
+        <form className="space-y-4" onSubmit={handleSubmit} noValidate>
+          <Input
+            id="request-full-name"
+            label="Full name (required)"
+            autoComplete="name"
+            required
+            value={form.fullName}
+            onChange={(event) => update('fullName', event.target.value)}
+            error={errors.fullName}
+          />
+          <Input
+            id="request-email"
+            label="Email (required)"
+            type="email"
+            autoComplete="email"
+            required
+            value={form.email}
+            onChange={(event) => update('email', event.target.value)}
+            error={errors.email}
+          />
+          <Input
+            id="request-institution"
+            label="Institution or organisation (required)"
+            autoComplete="organization"
+            required
+            value={form.institution}
+            onChange={(event) => update('institution', event.target.value)}
+            error={errors.institution}
+          />
+          <Input
+            id="request-project-title"
+            label="Project title (required)"
+            required
+            value={form.projectTitle}
+            onChange={(event) => update('projectTitle', event.target.value)}
+            error={errors.projectTitle}
+          />
+
+          <div>
+            <label
+              htmlFor="request-purpose"
+              className="mb-1 block text-xs font-medium text-soft-sea-glass"
+            >
+              Purpose of the research (required)
+            </label>
+            <textarea
+              id="request-purpose"
+              rows={5}
+              required
+              minLength={30}
+              value={form.purpose}
+              onChange={(event) => update('purpose', event.target.value)}
+              aria-invalid={errors.purpose ? true : undefined}
+              aria-describedby={
+                errors.purpose
+                  ? 'request-purpose-hint request-purpose-error'
+                  : 'request-purpose-hint'
+              }
+              className={`min-h-11 w-full rounded-[10px] border ${
+                errors.purpose ? 'border-warm-copper' : 'border-atmospheric-teal'
+              } bg-forest-shadow/70 px-3 py-2 text-sm text-paper placeholder:text-soft-sea-glass`}
+            />
+            <p id="request-purpose-hint" className="mt-1 text-[11px] text-soft-sea-glass">
+              Explain what you will study and why you need this data.
             </p>
-            <p className="flex items-center gap-2">
-              Status <Pill tone="gold">{created.status}</Pill>
-            </p>
-            {created.shareOnHome ? (
+            {errors.purpose ? (
+              <p id="request-purpose-error" role="alert" className="mt-1 text-[11px] text-warm-copper">
+                {errors.purpose}
+              </p>
+            ) : null}
+          </div>
+
+          <fieldset
+            id="request-datasets"
+            tabIndex={-1}
+            aria-required="true"
+            aria-invalid={errors.datasetIds ? true : undefined}
+            aria-describedby={errors.datasetIds ? 'request-datasets-error' : undefined}
+          >
+            <legend className="mb-2 text-xs font-medium text-soft-sea-glass">
+              Datasets requested (required)
+            </legend>
+            <div className="space-y-2">
+              {catalogue.map((dataset) => (
+                <label
+                  key={dataset.id}
+                  htmlFor={`dataset-${dataset.id}`}
+                  className="flex items-start gap-2 text-sm text-paper"
+                >
+                  <input
+                    id={`dataset-${dataset.id}`}
+                    type="checkbox"
+                    checked={form.datasetIds.includes(dataset.id)}
+                    onChange={() => toggleDataset(dataset.id)}
+                    className="mt-0.5 h-4 w-4 accent-electric-emerald"
+                  />
+                  <span>{dataset.name}</span>
+                </label>
+              ))}
+            </div>
+            {errors.datasetIds ? (
+              <p id="request-datasets-error" role="alert" className="mt-1 text-[11px] text-warm-copper">
+                {errors.datasetIds}
+              </p>
+            ) : null}
+          </fieldset>
+
+          <div className="space-y-4">
+            <div>
+              <div className="flex items-start gap-2">
+                <input
+                  id="request-share-on-home"
+                  type="checkbox"
+                  checked={form.shareOnHome}
+                  onChange={(event) => toggleSharing(event.target.checked)}
+                  aria-describedby="request-share-on-home-warning"
+                  className="mt-0.5 h-4 w-4 accent-electric-emerald"
+                />
+                <label htmlFor="request-share-on-home" className="text-sm text-paper">
+                  I agree to show my email and what I requested on Research home, so other
+                  researchers can contact me.
+                </label>
+              </div>
+              <p id="request-share-on-home-warning" className="mt-1 text-[11px] text-warm-copper">
+                Once you submit this request you cannot take this back. Leave this unticked if you
+                do not want your email shown.
+              </p>
+            </div>
+
+            {form.shareOnHome ? (
               <>
-                <p>
-                  <Pill>Will be shown on Research home after approval</Pill>
-                </p>
-                <p>
-                  Your email and request will be visible to other researchers once the Verifier
-                  approves it. This cannot be changed.
+                <Input
+                  id="request-public-title"
+                  label="Public title (required)"
+                  required
+                  value={form.publicTitle}
+                  onChange={(event) => update('publicTitle', event.target.value)}
+                  error={errors.publicTitle}
+                />
+
+                <div>
+                  <label
+                    htmlFor="request-public-description"
+                    className="mb-1 block text-xs font-medium text-soft-sea-glass"
+                  >
+                    Public description (required)
+                  </label>
+                  <textarea
+                    id="request-public-description"
+                    rows={4}
+                    required
+                    minLength={30}
+                    value={form.publicDescription}
+                    onChange={(event) => update('publicDescription', event.target.value)}
+                    aria-invalid={errors.publicDescription ? true : undefined}
+                    aria-describedby={
+                      errors.publicDescription
+                        ? 'request-public-description-hint request-public-description-error'
+                        : 'request-public-description-hint'
+                    }
+                    className={`min-h-11 w-full rounded-[10px] border ${
+                      errors.publicDescription ? 'border-warm-copper' : 'border-atmospheric-teal'
+                    } bg-forest-shadow/70 px-3 py-2 text-sm text-paper placeholder:text-soft-sea-glass`}
+                  />
+                  <p
+                    id="request-public-description-hint"
+                    className="mt-1 text-[11px] text-soft-sea-glass"
+                  >
+                    This is shown to other researchers. Do not include personal details.
+                  </p>
+                  {errors.publicDescription ? (
+                    <p
+                      id="request-public-description-error"
+                      role="alert"
+                      className="mt-1 text-[11px] text-warm-copper"
+                    >
+                      {errors.publicDescription}
+                    </p>
+                  ) : null}
+                </div>
+
+                <p className="text-xs text-soft-sea-glass">
+                  Your email shown to other researchers:{' '}
+                  {form.email.trim() || 'Your email (enter it above)'}
                 </p>
               </>
             ) : null}
-            <Button onClick={resetForm}>Submit another request</Button>
           </div>
-        </Panel>
-      ) : (
-        <Panel title="Access request">
-          {submitError ? (
-            <div className="mb-4">
-              <ErrorBox message={submitError} />
-            </div>
+
+          <Button type="submit" variant="primary" disabled={submitting}>
+            {submitting ? 'Submitting…' : 'Submit request'}
+          </Button>
+        </form>
+      </Panel>
+
+      <Modal
+        open={confirmOpen}
+        title="Submit this request?"
+        onClose={() => setConfirmOpen(false)}
+      >
+        <div className="space-y-3 text-sm text-soft-sea-glass">
+          <p>
+            Project: <span className="text-paper">{form.projectTitle}</span>
+          </p>
+          <p>
+            Datasets requested: <span className="text-paper">{form.datasetIds.length}</span>
+          </p>
+          {form.shareOnHome ? (
+            <p className="text-warm-copper">
+              Your email and request will be shown on Research home after approval. You cannot take
+              this back.
+            </p>
           ) : null}
+        </div>
+        <div className="mt-5 flex flex-wrap justify-end gap-3">
+          <Button onClick={() => setConfirmOpen(false)} disabled={submitting}>
+            Go back
+          </Button>
+          <Button variant="primary" onClick={handleConfirm} disabled={submitting}>
+            {submitting ? 'Submitting…' : 'Yes, submit'}
+          </Button>
+        </div>
+      </Modal>
 
-          <form className="space-y-4" onSubmit={handleSubmit} noValidate>
-            <Input
-              id="request-full-name"
-              label="Full name (required)"
-              autoComplete="name"
-              required
-              value={form.fullName}
-              onChange={(event) => update('fullName', event.target.value)}
-              error={errors.fullName}
-            />
-            <Input
-              id="request-email"
-              label="Email (required)"
-              type="email"
-              autoComplete="email"
-              required
-              value={form.email}
-              onChange={(event) => update('email', event.target.value)}
-              error={errors.email}
-            />
-            <Input
-              id="request-institution"
-              label="Institution or organisation (required)"
-              autoComplete="organization"
-              required
-              value={form.institution}
-              onChange={(event) => update('institution', event.target.value)}
-              error={errors.institution}
-            />
-            <Input
-              id="request-project-title"
-              label="Project title (required)"
-              required
-              value={form.projectTitle}
-              onChange={(event) => update('projectTitle', event.target.value)}
-              error={errors.projectTitle}
-            />
-
-            <div>
-              <label
-                htmlFor="request-purpose"
-                className="mb-1 block text-xs font-medium text-soft-sea-glass"
-              >
-                Purpose of the research (required)
-              </label>
-              <textarea
-                id="request-purpose"
-                rows={5}
-                required
-                minLength={30}
-                value={form.purpose}
-                onChange={(event) => update('purpose', event.target.value)}
-                aria-invalid={errors.purpose ? true : undefined}
-                aria-describedby={
-                  errors.purpose
-                    ? 'request-purpose-hint request-purpose-error'
-                    : 'request-purpose-hint'
-                }
-                className={`min-h-11 w-full rounded-[10px] border ${
-                  errors.purpose ? 'border-warm-copper' : 'border-atmospheric-teal'
-                } bg-forest-shadow/70 px-3 py-2 text-sm text-paper placeholder:text-soft-sea-glass`}
-              />
-              <p id="request-purpose-hint" className="mt-1 text-[11px] text-soft-sea-glass">
-                Explain what you will study and why you need this data.
-              </p>
-              {errors.purpose ? (
-                <p id="request-purpose-error" role="alert" className="mt-1 text-[11px] text-warm-copper">
-                  {errors.purpose}
-                </p>
-              ) : null}
-            </div>
-
-            <fieldset
-              id="request-datasets"
-              tabIndex={-1}
-              aria-required="true"
-              aria-invalid={errors.datasetIds ? true : undefined}
-              aria-describedby={errors.datasetIds ? 'request-datasets-error' : undefined}
-            >
-              <legend className="mb-2 text-xs font-medium text-soft-sea-glass">
-                Datasets requested (required)
-              </legend>
-              <div className="space-y-2">
-                {catalogue.map((dataset) => (
-                  <label
-                    key={dataset.id}
-                    htmlFor={`dataset-${dataset.id}`}
-                    className="flex items-start gap-2 text-sm text-paper"
-                  >
-                    <input
-                      id={`dataset-${dataset.id}`}
-                      type="checkbox"
-                      checked={form.datasetIds.includes(dataset.id)}
-                      onChange={() => toggleDataset(dataset.id)}
-                      className="mt-0.5 h-4 w-4 accent-electric-emerald"
-                    />
-                    <span>{dataset.name}</span>
-                  </label>
-                ))}
-              </div>
-              {errors.datasetIds ? (
-                <p id="request-datasets-error" role="alert" className="mt-1 text-[11px] text-warm-copper">
-                  {errors.datasetIds}
-                </p>
-              ) : null}
-            </fieldset>
-
-            <div className="space-y-4">
-              <div>
-                <div className="flex items-start gap-2">
-                  <input
-                    id="request-share-on-home"
-                    type="checkbox"
-                    checked={form.shareOnHome}
-                    onChange={(event) => toggleSharing(event.target.checked)}
-                    aria-describedby="request-share-on-home-warning"
-                    className="mt-0.5 h-4 w-4 accent-electric-emerald"
-                  />
-                  <label htmlFor="request-share-on-home" className="text-sm text-paper">
-                    I agree to show my email and what I requested on Research home, so other
-                    researchers can contact me.
-                  </label>
-                </div>
-                <p id="request-share-on-home-warning" className="mt-1 text-[11px] text-warm-copper">
-                  Once you submit this request you cannot take this back. Leave this unticked if you
-                  do not want your email shown.
-                </p>
-              </div>
-
-              {form.shareOnHome ? (
-                <>
-                  <Input
-                    id="request-public-title"
-                    label="Public title (required)"
-                    required
-                    value={form.publicTitle}
-                    onChange={(event) => update('publicTitle', event.target.value)}
-                    error={errors.publicTitle}
-                  />
-
-                  <div>
-                    <label
-                      htmlFor="request-public-description"
-                      className="mb-1 block text-xs font-medium text-soft-sea-glass"
-                    >
-                      Public description (required)
-                    </label>
-                    <textarea
-                      id="request-public-description"
-                      rows={4}
-                      required
-                      minLength={30}
-                      value={form.publicDescription}
-                      onChange={(event) => update('publicDescription', event.target.value)}
-                      aria-invalid={errors.publicDescription ? true : undefined}
-                      aria-describedby={
-                        errors.publicDescription
-                          ? 'request-public-description-hint request-public-description-error'
-                          : 'request-public-description-hint'
-                      }
-                      className={`min-h-11 w-full rounded-[10px] border ${
-                        errors.publicDescription ? 'border-warm-copper' : 'border-atmospheric-teal'
-                      } bg-forest-shadow/70 px-3 py-2 text-sm text-paper placeholder:text-soft-sea-glass`}
-                    />
-                    <p
-                      id="request-public-description-hint"
-                      className="mt-1 text-[11px] text-soft-sea-glass"
-                    >
-                      This is shown to other researchers. Do not include personal details.
-                    </p>
-                    {errors.publicDescription ? (
-                      <p
-                        id="request-public-description-error"
-                        role="alert"
-                        className="mt-1 text-[11px] text-warm-copper"
-                      >
-                        {errors.publicDescription}
-                      </p>
-                    ) : null}
-                  </div>
-
-                  <p className="text-xs text-soft-sea-glass">
-                    Your email shown to other researchers:{' '}
-                    {form.email.trim() || 'Your email (enter it above)'}
-                  </p>
-                </>
-              ) : null}
-            </div>
-
-            <Button type="submit" variant="primary" disabled={submitting}>
-              {submitting ? 'Submitting…' : 'Submit request'}
-            </Button>
-          </form>
-        </Panel>
-      )}
+      <Modal
+        open={submittedOpen}
+        title="Request submitted"
+        dismissible={false}
+        onClose={() => setSubmittedOpen(false)}
+      >
+        <div role="status" className="text-sm text-soft-sea-glass">
+          Your request is Pending review. You can track it under My requests.
+        </div>
+        <div className="mt-5 flex justify-end">
+          <Button variant="primary" onClick={() => navigate('/research/requests')}>
+            View my requests
+          </Button>
+        </div>
+      </Modal>
     </div>
   )
 }

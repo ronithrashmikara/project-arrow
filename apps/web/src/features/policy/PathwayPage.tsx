@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { EmptyState, ErrorBox, Footnote, KpiCard, Panel, Spinner, YearSelect } from '../../components/ui'
+import { EmptyState, ErrorBox, KpiCard, Panel, Spinner, YearSelect } from '../../components/ui'
 import { policyApi, type PathwayResult } from '../../lib/api'
 import type { Scenario } from '../../lib/repositories/scenarioRepository'
 import { PageHeader } from '../../components/PageHeader'
@@ -353,10 +353,6 @@ const shownError = error ?? yearsError
           ) : null}
         </div>
       </div>
-      <Footnote>
-        Scenario figures are projections, not verified historical emissions. Every number is derived
-        from the deterministic GHG engine.
-      </Footnote>
     </div>
   )
 }

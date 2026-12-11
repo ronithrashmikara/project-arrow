@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { ErrorBox, Footnote, LockBadge, Panel, Spinner, YearSelect } from '../../components/ui'
+import { ErrorBox, LockBadge, Panel, Spinner, YearSelect } from '../../components/ui'
 import { policyApi, type CategoryStat } from '../../lib/api'
 import { useReportingYears } from '../../hooks/useReportingYears'
 import { PageHeader } from '../../components/PageHeader'
-import BoxPlot from './charts/BoxPlot'
+import CategoryBarChart from './charts/CategoryBarChart'
 
 export default function CategoryPage() {
   const { years, year, setYear, error: yearsError } = useReportingYears()
@@ -34,8 +34,6 @@ export default function CategoryPage() {
   const shownError = error ?? yearsError
   if (shownError) return <ErrorBox message={shownError} />
 
-  const published = categories.filter((category) => !category.suppressed)
-
   return (
     <div className="space-y-6">
       <PageHeader
@@ -45,10 +43,10 @@ export default function CategoryPage() {
       />
 
       <Panel
-        title="Distribution by category"
-        description="Box = interquartile range, median line, whiskers to 1.5 × IQR, outliers beyond"
+        title="Average emissions by category"
+        description="Average kg CO₂e per guest night for each category group."
       >
-        <BoxPlot data={categories} height={300} />
+        <CategoryBarChart data={categories} />
       </Panel>
 
       <Panel title="Category summary" bodyClassName="px-0 pb-0">
@@ -116,15 +114,6 @@ export default function CategoryPage() {
           </table>
         </div>
       </Panel>
-
-      <p className="text-[11px] text-misty-blue-teal">
-        {published.length} of {categories.length} category groups meet the k ≥ 5 threshold.
-      </p>
-
-      <Footnote>
-        Figures are estimates from versioned Sri Lankan emission factors and are not a certified
-        audit.
-      </Footnote>
     </div>
   )
 }

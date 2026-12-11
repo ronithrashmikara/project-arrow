@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ErrorBox, Footnote, GlassCard, KpiCard, Panel, Spinner, TRUST_DESCRIPTIONS, TrustLabel, YearSelect } from '../../components/ui'
+import { ErrorBox, GlassCard, KpiCard, Panel, Spinner, TrustLabel, YearSelect } from '../../components/ui'
 import {
   policyApi,
   type CategoryStat,
@@ -122,10 +122,6 @@ export default function OverviewPage() {
         </section>
       ) : null}
 
-      {trust ? (
-        <Footnote>{`${TRUST_DESCRIPTIONS[trust]} Applies to emissions figures on this page.`}</Footnote>
-      ) : null}
-
       <section className="grid gap-4 xl:grid-cols-[664px_1fr]">
         <Panel
           title="Emissions intensity by district"
@@ -171,11 +167,6 @@ export default function OverviewPage() {
           View district breakdown →
         </Link>
       </GlassCard>
-
-      <Footnote>
-        Read-only view. Figures are estimates from versioned Sri Lankan emission factors; groups
-        smaller than 5 properties are suppressed (k ≥ 5).
-      </Footnote>
     </div>
   )
 }

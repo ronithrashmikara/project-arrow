@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, ErrorBox, Footnote, GlassCard, Panel, Pill, Spinner, YearSelect } from '../../components/ui'
+import { Button, ErrorBox, GlassCard, Panel, Pill, Spinner, YearSelect } from '../../components/ui'
 import { policyApi, type BaselineReport } from '../../lib/api'
 import { downloadBaselineReportPdf } from '../../lib/reportPdf'
 import { useReportingYears } from '../../hooks/useReportingYears'
@@ -139,11 +139,6 @@ if (shownError) return <ErrorBox message={shownError} />
               ))}
             </ul>
           </Panel>
-
-          <Footnote>
-            The prose in this brief is template-generated from deterministic engine figures. No
-            language model writes or alters a number in this report.
-          </Footnote>
         </>
       ) : null}
     </div>

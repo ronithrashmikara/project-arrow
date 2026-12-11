@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, ErrorBox, Footnote, GlassCard, Panel, Pill, YearSelect } from '../../components/ui'
+import { Button, ErrorBox, GlassCard, Panel, Pill, YearSelect } from '../../components/ui'
 import { policyApi } from '../../lib/api'
 import { PageHeader } from '../../components/PageHeader'
 import { useReportingYears } from '../../hooks/useReportingYears'
@@ -137,11 +137,6 @@ export default function ExportPage() {
           </div>
         </Panel>
       </div>
-
-      <Footnote>
-        Exports contain district-level aggregates only. Property identities, contacts, evidence
-        images and raw bills are never part of a policy or research export.
-      </Footnote>
     </div>
   )
 }

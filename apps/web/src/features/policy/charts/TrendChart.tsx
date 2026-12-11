@@ -7,7 +7,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { EmptyState, Footnote } from '../../../components/ui'
+import { EmptyState } from '../../../components/ui'
 import type { TrendPoint } from '../../../lib/api'
 
 export default function TrendChart({
@@ -18,7 +18,6 @@ export default function TrendChart({
   height?: number
 }) {
   const published = points.filter((point) => !point.suppressed)
-  const suppressedCount = points.length - published.length
 
   if (published.length === 0) {
     return <EmptyState message="No published trend periods to show." />
@@ -58,12 +57,6 @@ export default function TrendChart({
           </LineChart>
         </ResponsiveContainer>
       </div>
-
-      {suppressedCount > 0 ? (
-        <div className="mt-2">
-          <Footnote>{`${suppressedCount} periods suppressed (k < 5).`}</Footnote>
-        </div>
-      ) : null}
 
       <table className="sr-only">
         <caption>National kg CO₂e per guest night by period</caption>

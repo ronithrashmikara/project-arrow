@@ -1,4 +1,4 @@
-import { ErrorBox, Footnote, Panel, Spinner, YearSelect } from '../../components/ui'
+import { ErrorBox, Panel, Spinner, YearSelect } from '../../components/ui'
 import { PageHeader } from '../../components/PageHeader'
 import { useReportingYears } from '../../hooks/useReportingYears'
 import { useSegmentsTrends } from './useSegmentsTrends'
@@ -52,12 +52,6 @@ export default function SegmentsTrendsPage() {
           rows={sizeBandRows}
         />
       </Panel>
-
-      <Footnote>
-        Groups with fewer than 5 consenting properties are suppressed server-side and never sent to
-        the browser. Figures are estimates from versioned Sri Lankan emission factors and are not a
-        certified audit.
-      </Footnote>
     </div>
   )
 }

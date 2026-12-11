@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, ErrorBox, Footnote, LockBadge, Panel, Spinner, YearSelect } from '../../components/ui'
+import { Button, ErrorBox, LockBadge, Panel, Spinner, YearSelect } from '../../components/ui'
 import { policyApi, type DistrictHeatStat } from '../../lib/api'
 import { rampColour } from './charts/HeatMap'
 import { PageHeader } from '../../components/PageHeader'
@@ -134,12 +134,6 @@ export default function DistrictPage() {
           </table>
         </div>
       </Panel>
-
-      <Footnote>
-        Rows marked “Suppressed (k &lt; 5)” contain fewer than five consenting properties. Their
-        totals, guest nights and group size are withheld server-side and are never sent to the
-        browser.
-      </Footnote>
     </div>
   )
 }

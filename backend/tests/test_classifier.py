@@ -76,3 +76,53 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(result["category"], "food")
         self.assertEqual(len(result["factor_candidates"]), 1)
         self.assertIsNone(result["suggested_factor"])
+
+    def test_development_challenge_abstains_on_ambiguous_and_out_of_domain(self):
+        cases = read_examples(FIXTURE.with_name("classifier_challenge.csv"))
+        accepted = 0
+        for description, label in cases:
+            with self.subTest(description=description):
+                result = predict_category(description)
+                if label == "review":
+                    self.assertIsNone(result["category"])
+                else:
+                    self.assertIn(result["category"], (label, None))
+                    accepted += result["category"] == label
+        self.assertGreaterEqual(accepted, 7)
+
+    def test_ocr_review_blocks_factor_suggestion(self):
+        def forbidden():
+            self.fail("Unreviewed OCR must not fetch factors")
+        request = self.request()
+        request.ocr_needs_review = True
+        result = SmartClassifier(forbidden).classify(request)
+        self.assertIsNone(result["category"])
+        self.assertEqual(result["suggested_category"], "electricity")
+        self.assertFalse(result["factor_candidates"])
+        self.assertIn("OCR extraction needs review", result["reason"])
+
+    def test_batch_preserves_line_ids_and_reads_approved_factors_once(self):
+        from app.classifier.schemas import ClassificationBatch
+
+        batch = ClassificationBatch(items=[
+            {"line_id": "line-1", "description": "CEB electricity monthly bill", "activity_unit": "kWh", "reporting_date": "2026-06-01"},
+            {"line_id": "line-2", "description": "CEB electricity monthly bill", "activity_unit": "MJ", "reporting_date": "2026-06-01"},
+            {"line_id": "line-3", "description": "CEB electricity monthly bill", "activity_unit": "kWh", "ocr_needs_review": True},
+        ])
+        reads = []
+        result = SmartClassifier(lambda: reads.append(1) or [factor()]).classify_batch(batch)
+        self.assertEqual([r["line_id"] for r in result["items"]], ["line-1", "line-2", "line-3"])
+        self.assertEqual(len(reads), 1)
+        self.assertIsNotNone(result["items"][0]["suggested_factor"])
+        self.assertIsNotNone(result["items"][1]["suggested_factor"])
+        self.assertIsNone(result["items"][2]["suggested_factor"])
+        self.assertTrue(result["review_required"])
+
+    def test_batch_rejects_duplicate_and_oversized_input(self):
+        from pydantic import ValidationError
+        from app.classifier.schemas import ClassificationBatch
+
+        line = {"line_id": "same", "description": "CEB electricity monthly bill", "activity_unit": "kWh"}
+        for items in ([], [line, line], [{**line, "line_id": str(i)} for i in range(26)]):
+            with self.subTest(count=len(items)), self.assertRaises(ValidationError):
+                ClassificationBatch(items=items)

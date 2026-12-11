@@ -149,3 +149,69 @@ unknown,insurance premium payment
 unknown,advertising marketing charge
 unknown,maintenance labour
 unknown,office uniforms
+electricity,electrcity usage kwh statement
+electricity,power meter electr1cal units
+electricity,electric energy purchased from national grid
+electricity,electricity consumpton invoice
+electricity,metered utility energy charge
+electricity,power supply billed in kilowatt hours
+diesel,dieseI fuel receipt
+diesel,d1esel generator oil
+diesel,diesel genset fuel top-up
+diesel,gas oil for stationary engine
+diesel,diesel delivery quantity MJ
+diesel,diesel fuel stock record
+petrol,petr0l gasoline receipt
+petrol,petrol station fuel quantity
+petrol,gasol1ne pump invoice
+petrol,motor gasoline purchase voucher
+petrol,unleaded fuel top-up petrol
+petrol,petrol expense fuel volume
+lpg,L.P.G. cooking bottle refill
+lpg,LPG cylnder gas invoice
+lpg,propane gas for restaurant stove
+lpg,liquified petroleum gas purchase
+lpg,LP gas cylinder kilograms
+lpg,cooking fuel gas bottle
+kerosene,kerosine fuel supply
+kerosene,ker0sene stove receipt
+kerosene,paraffin oil for heater
+kerosene,kerosene fuel stock record
+kerosene,kerosene lamp consumption
+kerosene,kerosene delivery fuel volume
+food,vegetable supplier produce invoice
+food,fresh me at food purchases
+food,fruit and rice kitchen stocks
+food,poultry grocery purchase
+food,food ingredients wholesale delivery
+food,produce and dairy kitchen expense
+waste,rubbish collection contractor
+waste,garb age disposal invoice
+waste,municipal refuse treatment
+waste,recyclable solid waste weight
+waste,waste removal service kg
+waste,landfill rubbish hauling
+laundry,external laundr y linen wash
+laundry,linen laundering supplier
+laundry,third party towel wash service
+laundry,outsourced textile wash invoice
+laundry,dry cleaning garments by supplier
+laundry,laundry processing weight invoice
+water,water ut1lity supply invoice
+water,NWSDB metered supply m3
+water,piped potable water volume
+water,water consumption cubic meter
+water,sewage treatment service
+water,municipal water account reading
+unknown,generator spare parts invoice
+unknown,replacement electric meter hardware
+unknown,laundry equipment servicing
+unknown,vehicle repair labour
+unknown,water pipe plumbing installation
+unknown,building contractor maintenance fee
+unknown,combined diesel and petrol expense
+unknown,combined utility electricity and water account
+unknown,electric motor replacement parts
+unknown,unallocated miscellaneous payment
+unknown,kitchen cooking stove purchase
+unknown,waste bin purchase hardware

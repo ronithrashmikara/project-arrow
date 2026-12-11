@@ -1,4 +1,4 @@
-# Smart Classifier (v1 prototype)
+# Smart Classifier (v2 prototype)
 
 ## Goal
 
@@ -18,7 +18,7 @@ MFA and all existing access protections.
 
 ## Model and dataset
 
-- 150 manually authored, synthetic, English descriptions; 15 per class.
+- 216 manually authored, synthetic, English descriptions; 21 per emission class and 27 unknown examples (V1: 150 total).
 - Nine emission categories: electricity, diesel, petrol, LPG, kerosene,
   food, waste, laundry, water. Tenth class: unknown/non-emission item.
 - TF-IDF word unigrams/bigrams and character n-grams (3–5), combined by
@@ -44,7 +44,7 @@ Measured in the local development execution environment:
 - 34/34 accepted suggestions correct on this controlled fixture.
 - Six abstained: four unknowns and two low-confidence known descriptions.
 
-The distinction matters: this is a small synthetic fixture with related
+The fixture was previously inspected during V1; V2 uses it as a regression set, not an independent blind test. The distinction matters: this is a small synthetic fixture with related
 vocabulary. It is not real-world accuracy, calibrated confidence or
 independent production validation. Collect consented, de-identified actual
 bill-line descriptions labeled by humans; split by source/receipt/hotel to
@@ -90,3 +90,33 @@ logistic regression learns category weights from labeled examples; the model
 predicts a category, never an emission factor amount. Factor matching is a
 separate business rule; GHG calculation remains deterministic. Dependency
 injection permits substituting the predictor or factor reader in tests.
+
+
+## V2 hardening and batch API
+
+V2 adds synthetic spelling variants and hard-negative examples. Independent
+review rules reject explicit mixed categories, maintenance/equipment
+expenditure and non-readable English descriptions regardless of model
+confidence. The 20-row development challenge was inspected during development:
+11/11 review-required examples withheld, 8/9 noisy known activity examples
+correctly accepted, 1 abstained and 0 wrongly accepted. This is a tested
+regression challenge, not real-world accuracy.
+
+POST /classifier/predict-batch accepts 1–25 items per request, each with a
+unique line_id. The same Admin AAL2 / Representative authorization rules
+apply. The approved factor library is read once per batch. Example:
+
+    {
+      "items": [
+        {"line_id":"bill-001:units", "description":"CEB electricity monthly bill",
+         "activity_unit":"kWh", "reporting_date":"2023-06-01", "ocr_needs_review":false},
+        {"line_id":"bill-002:quantity", "description":"diesel backup generator",
+         "activity_unit":"MJ", "reporting_date":"2026-12-01", "ocr_needs_review":true}
+      ]
+    }
+
+Results retain the input line_id and order. The second line receives no
+category acceptance or factor candidates even if its top model score is high.
+The OCR hint only makes the classifier more conservative; false does not
+constitute verified evidence. All output still requires human review.
+No document or bill record is persisted by this API.

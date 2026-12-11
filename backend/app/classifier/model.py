@@ -7,7 +7,9 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import FeatureUnion, Pipeline
 
-MODEL_VERSION = "arrow-tfidf-logreg-v1"
+from app.classifier.guards import review_reason
+
+MODEL_VERSION = "arrow-tfidf-logreg-v2"
 TRAINING_FILE = Path(__file__).with_name("training_examples.csv")
 MIN_SCORE = 0.55
 MIN_MARGIN = 0.15
@@ -38,9 +40,11 @@ def predict_category(description: str):
     ranking = sorted(zip(model.classes_, probabilities), key=lambda item: float(item[1]), reverse=True)
     category, score = ranking[0]
     margin = float(score - ranking[1][1])
-    accepted = category != "unknown" and score >= MIN_SCORE and margin >= MIN_MARGIN
+    guard = review_reason(description)
+    accepted = guard is None and category != "unknown" and score >= MIN_SCORE and margin >= MIN_MARGIN
     return {
         "category": str(category) if accepted else None,
+        "guard_reason": guard,
         "suggested_category": str(category),
         "confidence": round(float(score), 6),
         "margin": round(margin, 6),

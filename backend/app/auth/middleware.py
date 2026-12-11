@@ -51,7 +51,7 @@ async def enforce_auth(request: Request, call_next):
             return await call_next(request)
         if path == "/ghg/calculate" and request.method == "POST" and assignment["role"] in {"OWNER", "REPRESENTATIVE", "VERIFIER"}:
             return await call_next(request)
-        if path == "/classifier/predict" and request.method == "POST" and assignment["role"] == "REPRESENTATIVE":
+        if path in {"/classifier/predict", "/classifier/predict-batch"} and request.method == "POST" and assignment["role"] == "REPRESENTATIVE":
             return await call_next(request)
         return denied(403, "An active administrator role is required.")
     finally:

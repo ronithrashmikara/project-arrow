@@ -141,6 +141,26 @@ class SecurityMatrixTests(unittest.TestCase):
                     self.assertNotIn(self.codes["DRAFT"], codes)
                     self.assertTrue(body["review_required"])
 
+    def test_classifier_batch_role_boundary_and_ocr_review(self):
+        payload = {"items": [
+            {"line_id": "confirmed-line", "description": "CEB electricity monthly bill", "activity_unit": "kWh"},
+            {"line_id": "needs-review", "description": "CEB electricity monthly bill", "activity_unit": "kWh", "ocr_needs_review": True},
+        ]}
+        self.assertEqual(self.client.post("/classifier/predict-batch", json=payload).status_code, 401)
+        self.assertEqual(self.client.post("/classifier/predict-batch", headers=self.headers("ADMIN-AAL1"), json=payload).status_code, 403)
+        for role in ROLES:
+            response = self.client.post("/classifier/predict-batch", headers=self.headers(role), json=payload)
+            self.assertEqual(response.status_code, 200 if role in {"ADMIN", "REPRESENTATIVE"} else 403, response.text)
+            if response.status_code == 200:
+                body = response.json()["items"]
+                self.assertEqual(body[0]["line_id"], "confirmed-line")
+                self.assertIn(self.codes["APPROVED"], {f["factor_code"] for f in body[0]["factor_candidates"]})
+                self.assertNotIn(self.codes["DRAFT"], {f["factor_code"] for f in body[0]["factor_candidates"]})
+                self.assertIsNone(body[1]["category"])
+                self.assertEqual(body[1]["factor_candidates"], [])
+        duplicate = {"items": [payload["items"][0], payload["items"][0]]}
+        self.assertEqual(self.client.post("/classifier/predict-batch", headers=self.headers("ADMIN"), json=duplicate).status_code, 422)
+
     def test_direct_rls_visibility_without_table_owner_privileges(self):
         for role in (*ROLES, None):
             with self.subTest(role=role):

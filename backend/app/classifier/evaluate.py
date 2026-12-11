@@ -20,6 +20,13 @@ def main():
     print(f"Correct among accepted: {sum(a == b for a, b in accepted)}/{len(accepted)}")
     print(f"Manual review / abstained: {len(cases) - len(accepted)}")
     print(classification_report(labels, top, digits=3, zero_division=0))
+    challenge = read_examples(HOLDOUT.with_name("classifier_challenge.csv"))
+    reviewed = [predict_category(text)["category"] for text, label in challenge if label == "review"]
+    noisy = [(predict_category(text)["category"], label) for text, label in challenge if label != "review"]
+    print("Development challenge (used during improvement; not independent)")
+    print(f"Review-required cases withheld: {sum(value is None for value in reviewed)}/{len(reviewed)}")
+    print(f"Noisy activity cases correctly accepted: {sum(actual == label for actual, label in noisy)}/{len(noisy)}")
+    print(f"Wrong accepted noisy cases: {sum(actual is not None and actual != label for actual, label in noisy)}")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ import re
 from typing import Any
 
 from app.classifier.model import MODEL_VERSION, predict_category
-from app.classifier.schemas import ClassificationRequest
+from app.classifier.schemas import ClassificationRequest, ClassificationBatch
 from app.ghg.units import convert_to_base_unit
 
 SCOPES = {"electricity": 2, "diesel": 1, "petrol": 1, "lpg": 1, "kerosene": 1,
@@ -60,13 +60,16 @@ class SmartClassifier:
 
     def classify(self, request: ClassificationRequest):
         prediction = self.predictor(request.description)
-        category = prediction["category"]
+        category = prediction["category"] if not request.ocr_needs_review else None
+        prediction = {**prediction, "category": category}
         candidates = matching_factors(self.read_approved_factors(), category, request) if category else []
         # The model cannot infer actual combustion equipment or lifecycle boundaries.
         # Even a unique candidate is a suggestion for human confirmation only.
         suggested = candidates[0] if len(candidates) == 1 and category not in {"food", "waste", "laundry", "water"} else None
-        if not category:
-            reason = "Low confidence or unknown item. Select a category manually."
+        if request.ocr_needs_review:
+            reason = "OCR extraction needs review. Confirm the activity value, unit and description before requesting factors."
+        elif not category:
+            reason = prediction.get("guard_reason") or "Low confidence or unknown item. Select a category manually."
         elif not candidates:
             reason = "No approved compatible factor for that category, unit and reporting date."
         elif len(candidates) > 1:
@@ -86,3 +89,19 @@ class SmartClassifier:
             "review_required": True,
             "reason": reason,
         }
+
+
+    def classify_batch(self, batch: ClassificationBatch):
+        # Cache the approved library only within this one request. Do not
+        # retain database identity or factor data between calls.
+        rows = None
+
+        def read_once():
+            nonlocal rows
+            if rows is None:
+                rows = list(self.read_approved_factors())
+            return rows
+
+        worker = SmartClassifier(read_once, self.predictor)
+        return {"items": [{"line_id": item.line_id, **worker.classify(item)} for item in batch.items],
+                "model_version": MODEL_VERSION, "review_required": True}

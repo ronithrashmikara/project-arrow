@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Button, ErrorBox, LockBadge, Panel, Spinner, YearSelect } from '../../components/ui'
+import { useEffect, useState, useMemo } from 'react'
+import { Button, ErrorBox, LockBadge, Panel, Spinner, YearSelect, Input } from '../../components/ui'
 import { policyApi, type DistrictHeatStat } from '../../lib/api'
 import { rampColour } from './charts/HeatMap'
 import { PageHeader } from '../../components/PageHeader'
@@ -10,6 +10,7 @@ export default function DistrictPage() {
   const [districts, setDistricts] = useState<DistrictHeatStat[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -30,35 +31,78 @@ export default function DistrictPage() {
     }
   }, [year])
 
+  const filteredDistricts = useMemo(() => {
+    return districts.filter((district) => {
+      const matchesSearch =
+        search === '' ||
+        district.district.toLowerCase().includes(search.toLowerCase()) ||
+        district.province.toLowerCase().includes(search.toLowerCase())
+      return matchesSearch
+    })
+  }, [districts, search])
+
   if (loading) return <Spinner label="Loading district data" />
   const shownError = error ?? yearsError
   if (shownError) return <ErrorBox message={shownError} />
 
-  const published = districts.filter((district) => !district.suppressed)
+  const published = filteredDistricts.filter((district) => !district.suppressed)
   const max = published.length ? Math.max(...published.map((d) => d.median_intensity)) : 1
   const min = published.length ? Math.min(...published.map((d) => d.median_intensity)) : 0
 
   return (
     <div className="space-y-6">
-     <PageHeader
-      title="By district"
-      subtitle={`District aggregates for ${year || 'all reporting years'} · k ≥ 5 enforced`}
-      actions={
-        <>
-          <YearSelect value={year} years={years} onChange={setYear} />
-          <a href={policyApi.exportUrl(year || undefined)} download>
-            <Button variant="secondary" icon="⭳">
-              Export CSV
-            </Button>
-          </a>
-        </>
-      }
-    />
+      <PageHeader
+        title="By district"
+        subtitle="District aggregates"
+        actions={
+          <>
+            <YearSelect value={year} years={years} onChange={setYear} />
+            <a href={policyApi.exportUrl(year || undefined)} download>
+              <Button variant="secondary" icon="⭳">
+                Export CSV
+              </Button>
+            </a>
+          </>
+        }
+      />
 
       <Panel
         title="District table"
-        description="Median intensity drives the bar colour; suppressed groups are withheld by the API"
+        description="k ≥ 5 enforced"
         bodyClassName="px-0 pb-0"
+        actions={
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              id="district-search"
+              label="Search"
+              placeholder="Search district or province..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-64"
+            />
+            <Button
+              onClick={() => setSearch('')}
+              className="ml-2 h-11 px-3"
+              variant="ghost"
+              title="Clear search"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-5 w-5"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+                />
+              </svg>
+            </Button>
+          </div>
+        }
       >
         <div className="max-h-[620px] overflow-auto">
           <table className="w-full text-left text-sm">
@@ -88,7 +132,7 @@ export default function DistrictPage() {
               </tr>
             </thead>
             <tbody>
-              {districts.map((district) => {
+              {filteredDistricts.map((district) => {
                 const ratio = max === min ? 0 : (district.median_intensity - min) / (max - min)
                 return (
                   <tr

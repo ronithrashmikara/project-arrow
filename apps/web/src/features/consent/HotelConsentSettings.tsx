@@ -3,7 +3,6 @@ import {
   Button,
   EmptyState,
   ErrorBox,
-  Footnote,
   Panel,
   Pill,
   Spinner,
@@ -213,14 +212,6 @@ export function HotelConsentSettings({
           </section>
         </>
       )}
-
-      <div className="mt-5">
-        <Footnote>
-          Consent records are never edited or deleted. Granting or withdrawing
-          adds a new record. Groups smaller than 5 properties are always
-          suppressed (k ≥ 5).
-        </Footnote>
-      </div>
     </Panel>
   );
 }

@@ -1,4 +1,4 @@
-import { Footnote, GlassCard, Panel, Pill } from '../../components/ui'
+import { GlassCard, Panel, Pill } from '../../components/ui'
 import { PageHeader } from '../../components/PageHeader'
 import { catalogue } from './catalogue'
 
@@ -43,11 +43,6 @@ export default function ResearchHomePage() {
           ))}
         </ul>
       </section>
-
-      <Footnote>
-        All catalogue datasets are aggregated and screened to at least five contributing properties
-        before release. Property identities, contacts and raw evidence are never included.
-      </Footnote>
     </div>
   )
 }

@@ -104,11 +104,6 @@ export default function App() {
               </ul>
             </nav>
           ))}
-
-          <p className="mt-8 border-t border-forest-shadow pt-4 text-[11px] leading-4 text-misty-blue-teal">
-            Read-only analytics. No property identities, contacts or raw bills are exposed in this
-            role.
-          </p>
         </div>
 
         <main id="main" className="min-w-0 flex-1 px-8 py-8">

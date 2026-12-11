@@ -1,29 +1,36 @@
-from datetime import date
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.admin.repository import create_hotel, get_all_hotels
-from app.admin.reminders import registration_reminders
+from app.admin.repository import PostgresHotelStore
 from app.admin.schemas import HotelCreate, HotelStatusUpdate, RegistrationVerification
-from app.admin.service import set_hotel_status, verify_registration
+from app.admin.service import HotelService
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
 
+def get_hotel_service() -> HotelService:
+    store = PostgresHotelStore()
+    return HotelService(store, store)
+
+
+HotelUseCases = Annotated[HotelService, Depends(get_hotel_service)]
+
+
 @router.post("/hotels")
-def register_hotel(hotel: HotelCreate):
-    return create_hotel(hotel)
+def register_hotel(hotel: HotelCreate, service: HotelUseCases):
+    return service.register(hotel)
 
 
 @router.get("/hotels")
-def list_hotels():
-    return get_all_hotels()
+def list_hotels(service: HotelUseCases):
+    return service.list_hotels()
 
 
 @router.patch("/hotels/{hotel_id}/status")
-def change_hotel_status(hotel_id: int, data: HotelStatusUpdate):
+def change_hotel_status(hotel_id: int, data: HotelStatusUpdate, service: HotelUseCases):
     try:
-        updated = set_hotel_status(hotel_id, data.status)
+        updated = service.set_status(hotel_id, data.status)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     if updated is None:
@@ -32,9 +39,9 @@ def change_hotel_status(hotel_id: int, data: HotelStatusUpdate):
 
 
 @router.patch("/hotels/{hotel_id}/registration-verification")
-def set_registration_verification(hotel_id: int, data: RegistrationVerification):
+def set_registration_verification(hotel_id: int, data: RegistrationVerification, service: HotelUseCases):
     try:
-        hotel = verify_registration(hotel_id, data)
+        hotel = service.verify_registration(hotel_id, data)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     if hotel is None:
@@ -43,5 +50,5 @@ def set_registration_verification(hotel_id: int, data: RegistrationVerification)
 
 
 @router.get("/reminders")
-def list_reminders(window_days: int = Query(30, ge=1, le=90)):
-    return registration_reminders(get_all_hotels(), date.today(), window_days)
+def list_reminders(service: HotelUseCases, window_days: int = Query(30, ge=1, le=90)):
+    return service.reminders(window_days)

@@ -1,4 +1,6 @@
-from fastapi import APIRouter, HTTPException
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.peer_groups.repository import (
     create_peer_group,
@@ -7,7 +9,7 @@ from app.peer_groups.repository import (
     update_peer_group,
 )
 from app.peer_groups.schemas import HotelPeerRequest, PeerGroupCreate, PeerGroupStatus
-from app.peer_groups.service import find_peer_group
+from app.peer_groups.service import PeerGroupMatcher
 
 router = APIRouter(prefix="/peer-groups", tags=["Peer Groups"])
 
@@ -22,9 +24,13 @@ def list_peer_groups(include_inactive: bool = False):
     return get_peer_groups(include_inactive)
 
 
+def get_peer_group_matcher() -> PeerGroupMatcher:
+    return PeerGroupMatcher(get_peer_groups)
+
+
 @router.post("/match")
-def match_peer_group(data: HotelPeerRequest):
-    group = find_peer_group(get_peer_groups(), data.district, data.hotel_type, data.room_count)
+def match_peer_group(data: HotelPeerRequest, matcher: Annotated[PeerGroupMatcher, Depends(get_peer_group_matcher)]):
+    group = matcher.match(data.district, data.hotel_type, data.room_count)
     if group is None:
         raise HTTPException(status_code=404, detail="No matching peer group found")
     return group

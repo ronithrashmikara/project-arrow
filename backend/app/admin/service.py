@@ -1,10 +1,9 @@
-from contextlib import closing
+from collections.abc import Callable
 from datetime import date
 
-from psycopg2.extras import RealDictCursor
-
-from app.admin.repository import lock_hotel, update_hotel_status, update_registration_verification
-from app.common.database import get_connection
+from app.admin.ports import HotelReader, HotelWriter
+from app.admin.reminders import registration_reminders
+from app.admin.schemas import HotelCreate, RegistrationVerification
 
 HOTEL_STATUSES = {"PENDING", "APPROVED", "REJECTED", "SUSPENDED"}
 
@@ -18,29 +17,42 @@ def check_eligible_for_approval(hotel, today: date):
         raise ValueError("Registration has expired. Verify the renewed registration first.")
 
 
-def set_hotel_status(hotel_id: int, status: str):
-    if status not in HOTEL_STATUSES:
-        raise ValueError("Invalid hotel status")
+class HotelService:
+    """Admin use cases; independent of FastAPI, PostgreSQL and cursor objects."""
 
-    with closing(get_connection()) as connection:
-        with connection, connection.cursor(cursor_factory=RealDictCursor) as cursor:
-            hotel = lock_hotel(cursor, hotel_id)
+    def __init__(self, reader: HotelReader, writer: HotelWriter, today: Callable[[], date] = date.today):
+        self.reader = reader
+        self.writer = writer
+        self.today = today
+
+    def register(self, data: HotelCreate):
+        return self.writer.create_hotel(data)
+
+    def list_hotels(self):
+        return self.reader.list_hotels()
+
+    def reminders(self, window_days: int = 30):
+        return registration_reminders(self.reader.list_hotels(), self.today(), window_days)
+
+    def set_status(self, hotel_id: int, status: str):
+        if status not in HOTEL_STATUSES:
+            raise ValueError("Invalid hotel status")
+        with self.writer.transaction() as change:
+            hotel = change.lock_hotel(hotel_id)
             if hotel is None:
                 return None
             if status == hotel["status"]:
                 return hotel
             if status == "APPROVED":
-                check_eligible_for_approval(hotel, date.today())
-            return update_hotel_status(cursor, hotel_id, status)
+                check_eligible_for_approval(hotel, self.today())
+            return change.update_status(hotel_id, status)
 
-
-def verify_registration(hotel_id: int, data):
-    with closing(get_connection()) as connection:
-        with connection, connection.cursor(cursor_factory=RealDictCursor) as cursor:
-            hotel = lock_hotel(cursor, hotel_id)
+    def verify_registration(self, hotel_id: int, data: RegistrationVerification):
+        with self.writer.transaction() as change:
+            hotel = change.lock_hotel(hotel_id)
             if hotel is None:
                 return None
             number = data.registration_number or hotel["registration_number"] or ""
             if data.status == "VERIFIED" and not number.strip():
                 raise ValueError("Registration number is required for a successful verification.")
-            return update_registration_verification(cursor, hotel_id, data)
+            return change.update_verification(hotel_id, data)

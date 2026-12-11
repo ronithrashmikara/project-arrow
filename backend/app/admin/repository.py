@@ -1,60 +1,27 @@
+from contextlib import closing, contextmanager
+
 from psycopg2.extras import RealDictCursor
 
 from app.common.database import get_connection
 
 
 def create_hotel(data):
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-
-    cur.execute(
-        """
-        INSERT INTO hotels (
-            hotel_name,
-            registration_number,
-            district,
-            email,
-            phone
+    with closing(get_connection()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            """
+            INSERT INTO hotels (hotel_name, registration_number, district, email, phone)
+            VALUES (%s, %s, %s, %s, %s)
+            RETURNING *
+            """,
+            (data.hotel_name, data.registration_number, data.district, data.email, data.phone),
         )
-        VALUES (%s, %s, %s, %s, %s)
-        RETURNING *
-        """,
-        (
-            data.hotel_name,
-            data.registration_number,
-            data.district,
-            data.email,
-            data.phone
-        )
-    )
-
-    row = cur.fetchone()
-
-    conn.commit()
-    cur.close()
-    conn.close()
-
-    return row
+        return cur.fetchone()
 
 
 def get_all_hotels():
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-
-    cur.execute(
-        """
-        SELECT *
-        FROM hotels
-        ORDER BY created_at DESC
-        """
-    )
-
-    rows = cur.fetchall()
-
-    cur.close()
-    conn.close()
-
-    return rows
+    with closing(get_connection()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("SELECT * FROM hotels ORDER BY created_at DESC")
+        return cur.fetchall()
 
 
 def update_hotel_status(cur, hotel_id: int, status: str):
@@ -98,3 +65,32 @@ def update_registration_verification(cursor, hotel_id: int, data):
         (data.registration_number or None, data.status, data.reference, data.valid_to if data.status == "VERIFIED" else None, hotel_id),
     )
     return cursor.fetchone()
+
+
+class _PostgresHotelChange:
+    """All lock/check/write statements share the same transaction cursor."""
+
+    def __init__(self, cursor):
+        self.cursor = cursor
+
+    def lock_hotel(self, hotel_id):
+        return lock_hotel(self.cursor, hotel_id)
+
+    def update_status(self, hotel_id, status):
+        return update_hotel_status(self.cursor, hotel_id, status)
+
+    def update_verification(self, hotel_id, data):
+        return update_registration_verification(self.cursor, hotel_id, data)
+
+
+class PostgresHotelStore:
+    def list_hotels(self):
+        return get_all_hotels()
+
+    def create_hotel(self, data):
+        return create_hotel(data)
+
+    @contextmanager
+    def transaction(self):
+        with closing(get_connection()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            yield _PostgresHotelChange(cursor)

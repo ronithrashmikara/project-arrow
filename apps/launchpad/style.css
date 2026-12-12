@@ -1,0 +1,342 @@
+:root {
+  color-scheme: light;
+  font-family: Inter, ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
+  color: #203129;
+  background: #f3f6f3;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(
+      780px 480px at 88% -14%,
+      rgba(194, 226, 203, 0.55),
+      transparent 68%
+    ),
+    radial-gradient(
+      580px 420px at -6% 100%,
+      rgba(219, 232, 221, 0.65),
+      transparent 70%
+    ),
+    #f3f6f3;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+.workspace {
+  width: min(1180px, calc(100% - 64px));
+  margin: auto;
+}
+.topbar {
+  height: 78px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #d6e1d8;
+}
+.brand {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  font-size: 19px;
+  font-weight: 680;
+  letter-spacing: -0.04em;
+}
+.brand-mark {
+  display: block;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 50%;
+}
+.local-tag {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 11px;
+  border: 1px solid #cfddd2;
+  border-radius: 999px;
+  color: #5c6e63;
+  font-size: 10px;
+  letter-spacing: 0.13em;
+  background: rgba(255, 255, 255, 0.72);
+}
+.local-tag i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #258454;
+}
+.intro {
+  padding: 75px 0 42px;
+  max-width: 680px;
+}
+.eyebrow {
+  margin: 0 0 11px;
+  color: #28704e;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+h1 {
+  margin: 0;
+  font-size: clamp(42px, 6.1vw, 72px);
+  line-height: 0.99;
+  letter-spacing: -0.065em;
+  font-weight: 630;
+}
+h1 span {
+  color: #708477;
+}
+.lede {
+  max-width: 570px;
+  margin: 20px 0 0;
+  color: #5c6e63;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.role-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 222px;
+  padding: 21px;
+  border: 1px solid #d6e1d8;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 12px 32px rgba(34, 62, 44, 0.06);
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    background 0.18s ease;
+}
+.role-card:hover {
+  transform: translateY(-3px);
+  border-color: #98bda2;
+  background: #fff;
+}
+.role-card:focus-visible {
+  outline: 2px solid #16764f;
+  outline-offset: 4px;
+}
+.card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.role-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #cddfd1;
+  border-radius: 10px;
+  color: #28704e;
+  background: #f1f7f2;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.arrow {
+  color: #778a7d;
+  font-size: 16px;
+}
+h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+.role-card > p:not(.eyebrow) {
+  margin: 0;
+  color: #5c6e63;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.card-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  padding-top: 20px;
+  color: #216c49;
+  font-size: 11px;
+  font-weight: 600;
+}
+.card-link b {
+  font-size: 16px;
+  font-weight: 400;
+  transition: transform 0.18s ease;
+}
+.role-card:hover .card-link b {
+  transform: translateX(3px);
+}
+.featured {
+  border-color: #9dc8a8;
+  background: linear-gradient(145deg, #f3faf4, #fff);
+}
+.pending {
+  border-style: dashed;
+  border-color: #d8c79d;
+  background: linear-gradient(155deg, #fffdf7, #fff);
+}
+.pending .role-icon {
+  border-color: #eadab8;
+  color: #87510d;
+  background: #fff8e9;
+}
+.pending .eyebrow,
+.pending .card-link {
+  color: #87510d;
+}
+.pending .card-link {
+  font-size: 10px;
+}
+footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 34px 0 24px;
+  padding-top: 16px;
+  border-top: 1px solid #d6e1d8;
+  color: #708477;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+@media (max-width: 850px) {
+  .role-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .intro {
+    padding-top: 56px;
+  }
+}
+@media (max-width: 560px) {
+  .workspace {
+    width: calc(100% - 36px);
+  }
+  .role-grid {
+    grid-template-columns: 1fr;
+  }
+  .role-card {
+    min-height: 190px;
+  }
+  footer {
+    flex-direction: column;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.workspace {
+  width: 100%;
+  overflow: hidden;
+}
+.sky {
+  background:
+    radial-gradient(
+      ellipse 55% 34% at 62% 78%,
+      #ffa16d,
+      #773d40 42%,
+      transparent 90%
+    ),
+    radial-gradient(ellipse at 0 85%, #503d81, transparent 55%), #100e1a;
+  color: white;
+  position: relative;
+  isolation: isolate;
+  height: clamp(580px, 82svh, 900px);
+}
+canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+.topbar,
+.role-grid,
+#roles,
+footer {
+  width: min(1180px, 90%);
+  margin-inline: auto;
+}
+.topbar {
+  border: none;
+  font-size: 13px;
+}
+.topbar > span {
+  letter-spacing: 0.15em;
+  font-size: 11px;
+}
+.intro {
+  max-width: none;
+  text-align: center;
+  padding: clamp(48px, 9vh, 112px) 16px 0;
+}
+.intro .eyebrow {
+  color: #ffc9ad;
+  margin-bottom: 22px;
+}
+h1 {
+  font: 600 clamp(44px, 8vw, 116px)/1 Arial;
+  letter-spacing: -0.079em;
+}
+.lede {
+  margin: 18px auto 28px;
+  color: #e9e2ef;
+  font-size: clamp(14px, 1.4vw, 19px);
+}
+.enter {
+  display: inline-block;
+  background: #ffe2cb;
+  color: #2b1820;
+  font-weight: 600;
+  font-size: 14px;
+  padding: 16px 26px;
+  border-radius: 50px;
+  box-shadow: 0 0 36px #ffac7944;
+}
+.enter:hover {
+  background: white;
+}
+.readings {
+  position: absolute;
+  bottom: 5%;
+  width: 100%;
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: 0.07em;
+  text-shadow: 0 1px 6px black;
+}
+#roles {
+  padding: 40px 0 16px;
+  font-size: 32px;
+}
+@media (max-width: 550px) {
+  .topbar > span {
+    display: none;
+  }
+  .readings {
+    font-size: 10px;
+  }
+  .brand {
+    font-size: 16px;
+  }
+}

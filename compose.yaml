@@ -1,0 +1,37 @@
+name: project-arrow-admin
+
+services:
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      DB_HOST: ${DB_HOST:?Set shared database host}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:?Set shared database name}
+      DB_USER: ${DB_USER:?Set restricted database user}
+      DB_PASSWORD: ${DB_PASSWORD:?Set database password}
+      DB_SSLMODE: ${DB_SSLMODE:-verify-full}
+      DB_SSLROOTCERT: ${DB_SSLROOTCERT:-/etc/ssl/certs/ca-certificates.crt}
+      ARROW_AUTH_MODE: supabase
+      SUPABASE_URL: ${SUPABASE_URL:?Set shared Supabase URL}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?Set public Supabase key}
+      ARROW_ALLOWED_ORIGINS: ${ARROW_ALLOWED_ORIGINS:?Set intended HTTPS origin}
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 10
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_SUPABASE_URL: ${SUPABASE_URL:?Set shared Supabase URL}
+        VITE_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?Set public Supabase key}
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped

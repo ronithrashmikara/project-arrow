@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="arrow-title">
+  <title id="arrow-title">Project Arrow</title>
+  <rect width="64" height="64" rx="16" fill="#16764f"/>
+  <path d="M18 45 44 19M28 19h16v16" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

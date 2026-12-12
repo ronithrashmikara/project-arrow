@@ -1,0 +1,41 @@
+category,description
+electricity,CEB invoice for purchased electricity
+electricity,LECO utility monthly kWh
+electricity,electric power meter units
+electricity,grid energy account kWh
+diesel,diesel for standby power genset
+diesel,bulk diesel oil receipt
+diesel,generator diesel topup
+diesel,diesel purchased for fuel tank
+petrol,unleaded petrol refill
+petrol,motor gasoline station invoice
+petrol,petrol pump voucher
+petrol,petrol engine receipt
+lpg,commercial LPG bottle 12.5 kg
+lpg,kitchen gas cylinder refill LPG
+lpg,propane cooking gas supplier
+lpg,liquefied petroleum gas invoice
+kerosene,kerosene lamp supply
+kerosene,paraffin lantern fuel
+kerosene,kerosene oil refill
+kerosene,kerosene delivery voucher
+food,beef and vegetable kitchen purchases
+food,rice supply for restaurant
+food,fresh poultry food delivery
+food,dairy grocery invoice
+waste,municipal solid waste pickup
+waste,landfill disposal waste kg
+waste,organic refuse composting
+waste,garbage hauling contractor
+laundry,outsourced laundry linen wash
+laundry,external contractor towel washing
+laundry,laundry pickup invoice
+laundry,third party linen cleaning
+water,NWSDB metered water charges
+water,piped water usage m3
+water,potable water supply invoice
+water,sewerage treatment charges
+unknown,legal consulting fees
+unknown,laptop repair charge
+unknown,staff wages
+unknown,mobile phone subscription

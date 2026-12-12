@@ -1,0 +1,7 @@
+ops/*.sh text eol=lf
+backend/Dockerfile text eol=lf
+frontend/Dockerfile text eol=lf
+frontend/nginx.conf text eol=lf
+
+*.pdf binary
+*.mp4 binary

@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+@theme {
+  --color-midnight: #f3f6f3;
+  --color-deep-forest: #ffffff;
+  --color-forest-shadow: #eaf1eb;
+  --color-atmos-teal: #d6e1d8;
+  --color-electric-emerald: #16764f;
+  --color-fresh-emerald: #216c49;
+  --color-luminous-mint: #28704e;
+  --color-soft-glass: #5c6e63;
+  --color-mountain-teal: #c7d5ca;
+  --color-misty-teal: #708477;
+  --color-sunset-gold: #87510d;
+  --color-warm-copper: #a24c36;
+  --color-white-text: #203129;
+}
+
+@layer base {
+  body {
+    @apply bg-midnight text-white-text font-sans antialiased overflow-hidden;
+  }
+}
+
+@layer utilities {
+  .glass-panel {
+    @apply bg-white border border-mountain-teal shadow-sm;
+  }
+}

@@ -1,0 +1,160 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main, dev, nadeera]
+  pull_request:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  test-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: backend
+        run: pip install -r requirements.txt
+      - name: Check syntax and application import
+        working-directory: backend
+        run: |
+          python -m compileall -q app
+          python -c "from app.main import app"
+      - name: Run unit tests
+        working-directory: backend
+        run: python -m unittest discover -s tests -v
+
+  integration-and-e2e:
+    name: PostgreSQL integration and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: arrow_test_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: arrow-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      ARROW_TEST_DATABASE: "1"
+      ARROW_AUTH_MODE: prototype
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_NAME: arrow_test_ci
+      DB_USER: postgres
+      DB_PASSWORD: arrow-ci-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install backend
+        working-directory: backend
+        run: pip install -r requirements.txt
+      - name: Initialize isolated test database
+        working-directory: backend
+        run: python tests/integration/bootstrap_test_db.py
+      - name: Run PostgreSQL integration tests
+        working-directory: backend
+        run: python -m unittest discover -s tests/integration -v
+      - name: Run isolated shared RLS policy lab
+        env:
+          RLS_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          # Only the ephemeral CI PostgreSQL service; never the app database.
+          test -n "$RLS_TEST_CONTAINER"
+          docker exec "$RLS_TEST_CONTAINER" createdb -U postgres arrow_security_test_phase1
+          docker exec -i "$RLS_TEST_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d arrow_security_test_phase1 < docs/security/rls_policy_lab.sql
+          rolled_back=$(docker exec "$RLS_TEST_CONTAINER" psql -X -At -v ON_ERROR_STOP=1 -U postgres -d arrow_security_test_phase1 -c "SELECT to_regnamespace('arrow_rls_lab') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='arrow_rls_lab_runtime')")
+          test "$rolled_back" = t
+          echo "Phase 1 synthetic RLS assertions and rollback verified."
+      - name: Install frontend
+        working-directory: frontend
+        run: npm ci
+      - name: Check frontend build and lint
+        working-directory: frontend
+        run: |
+          npm run build
+          npm run lint
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run end-to-end tests
+        working-directory: frontend
+        run: npm run test:e2e
+      - name: Seed performance fixture
+        working-directory: backend
+        run: python tests/integration/seed_load_fixture.py
+      - name: Run dashboard API load test
+        run: |
+          (cd backend && exec python -m uvicorn app.main:app --host 127.0.0.1 --port 58000) &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:58000/ready; then break; fi
+            sleep 1
+          done
+          python ops/load_test.py --users 10 --rounds 5
+      - name: Upload Playwright results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  docker-smoke:
+    name: Docker deployment and backup restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ARROW_DEMO_DB_PASSWORD: arrow-ci-only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose and start demo
+        run: |
+          docker compose -f compose.demo.yaml config --quiet
+          docker compose -f compose.demo.yaml up -d --build
+      - name: Test proxy, health and restore
+        run: |
+          for attempt in {1..40}; do
+            if curl -fsS http://127.0.0.1:8080/api/ready; then break; fi
+            sleep 3
+          done
+          curl -fsS http://127.0.0.1:8080/api/ready
+          curl -fsS http://127.0.0.1:8080/ >/dev/null
+          curl -fsS http://127.0.0.1:8080/api/ops/metrics
+          curl -fsS -X POST http://127.0.0.1:8080/api/admin/hotels \
+            -H 'Content-Type: application/json' -d '{"hotel_name":"Docker CI synthetic hotel"}'
+          backup=$(docker compose -f compose.demo.yaml exec -T backup sh /ops/backup-once.sh | sed -n 's/^Backup written: //p')
+          test -n "$backup"
+          docker compose -f compose.demo.yaml exec -T backup sh /ops/restore-test.sh "$backup" arrow_restore_ci
+          restored=$(docker compose -f compose.demo.yaml exec -T backup psql -d arrow_restore_ci -At \
+            -c "SELECT COUNT(*) FROM public.hotels WHERE hotel_name='Docker CI synthetic hotel'")
+          test "$restored" = 1
+      - name: Collect container logs
+        if: failure()
+        run: docker compose -f compose.demo.yaml logs --tail 100
+      - name: Stop demo
+        if: always()
+        run: docker compose -f compose.demo.yaml down

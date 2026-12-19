@@ -1,4 +1,8 @@
-# Project Arrow · 12 December 2026
+# Project Arrow · 19 December 2026
+
+**December 19 update:** Hotel Reporting now includes Sithum’s OCR parser refactor and stricter human confirmation checks. Offline entry still works without OCR. After [setting up the separate model environment](LOCAL-DEV.md), add `-Ocr` to the Windows startup command. The portal build and three confirmation tests passed. Full model inference remains unverified.
+
+**Database handoff:** [Mapping and acceptance queries](docs/database/README.md) · [PostgreSQL reference schema](docs/database/arrow-reference.sql) · [Rollback checks](docs/database/check.sql). This is a design reference, not a live database migration. The existing synthetic datasets are unchanged. The video and screenshots below document the December 12 demo.
 
 How much carbon did a guest night cost this year? Which changes would bring that number down? This build lets you explore those questions with a fictional Sri Lankan hotel.
 

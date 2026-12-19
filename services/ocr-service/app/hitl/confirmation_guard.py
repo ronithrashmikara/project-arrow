@@ -9,7 +9,8 @@ Enforces Project Arrow Trust & Audit requirements:
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from app.hitl.review_service import ReviewRepository, review_store
+from app.hitl.interfaces import ConfirmationGuardProtocol, ReviewRepositoryProtocol
+from app.hitl.review_service import review_store
 from app.schemas.ocr import (
     ConfirmationAction,
     DraftExtractionResult,
@@ -39,10 +40,20 @@ class ReviewerIdentityMissingError(ConfirmationGuardError):
     pass
 
 
-class ConfirmationGuard:
+class UnknownDraftFieldError(ConfirmationGuardError):
+    """Raised when a confirmation payload contains a field outside the draft."""
+    pass
+
+
+class MissingDraftFieldsError(ConfirmationGuardError):
+    """Raised when not every draft field is explicitly confirmed."""
+    pass
+
+
+class ConfirmationGuard(ConfirmationGuardProtocol):
     """Enforces human-in-the-loop audit gates before downstream database persistence."""
 
-    def __init__(self, repository: ReviewRepository = None):
+    def __init__(self, repository: ReviewRepositoryProtocol = None):
         self.repository = repository or review_store
 
     def confirm_draft(
@@ -103,12 +114,26 @@ class ConfirmationGuard:
         # 5. Process Confirmed/Amended Fields
         verified_fields: Dict[str, Any] = {}
 
-        # First, seed from existing draft fields
-        for field_name, field_obj in draft.fields.items():
-            verified_fields[field_name] = field_obj.normalized_value
+        unknown_fields = set(request.confirmed_fields) - set(draft.fields)
+        if unknown_fields:
+            raise UnknownDraftFieldError(
+                "Confirmation payload contains unknown draft fields: "
+                + ", ".join(sorted(unknown_fields))
+            )
 
-        # Overlay human-verified and amended fields
+        missing_fields = set(draft.fields) - set(request.confirmed_fields)
+        if missing_fields:
+            raise MissingDraftFieldsError(
+                "Every draft field must be explicitly confirmed. Missing fields: "
+                + ", ".join(sorted(missing_fields))
+            )
+
+        # Overlay only explicitly human-verified fields.
         for field_name, update in request.confirmed_fields.items():
+            if update.confirmed_value is None:
+                raise MissingDraftFieldsError(
+                    f"Field '{field_name}' cannot be confirmed with a null value."
+                )
             verified_fields[field_name] = update.confirmed_value
 
             if field_name in draft.fields:

@@ -19,10 +19,11 @@ except ImportError:
     Image = None
 
 from app.config import settings
+from app.engines.base_engine import BaseOCREngine
 from app.schemas.ocr import CharacterConfidence
 
 
-class TrOCREngine:
+class TrOCREngine(BaseOCREngine):
     """Hugging Face VisionEncoderDecoder wrapper for TrOCR handwriting recognition."""
 
     def __init__(
@@ -35,6 +36,18 @@ class TrOCREngine:
         self._processor: Optional[Any] = None
         self._model: Optional[Any] = None
         self._torch: Optional[Any] = None
+
+    # ------------------------------------------------------------------
+    # BaseOCREngine contract
+    # ------------------------------------------------------------------
+
+    @property
+    def engine_name(self) -> str:
+        return "trocr"
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None and self._processor is not None
 
     def _load_model(self) -> None:
         """Lazy-load TrOCR processor and model weights on demand."""

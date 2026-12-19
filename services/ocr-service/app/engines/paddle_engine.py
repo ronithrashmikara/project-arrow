@@ -38,6 +38,7 @@ except ImportError:
     Image = None  # type: ignore
 
 from app.config import settings
+from app.engines.base_engine import BaseOCREngine
 from app.schemas.ocr import BoundingBox, CharacterConfidence, OCRToken
 
 
@@ -72,7 +73,7 @@ def _detect_paddleocr_api_version() -> int:
 # Main engine class
 # ---------------------------------------------------------------------------
 
-class PaddleOCREngine:
+class PaddleOCREngine(BaseOCREngine):
     """Wrapper for PaddleOCR engine supporting text detection and recognition.
 
     The instance is lazily initialised on the first call to
@@ -95,6 +96,18 @@ class PaddleOCREngine:
         self.use_gpu = use_gpu
         self._ocr: Optional[Any] = None
         self._api_version: Optional[int] = None  # Detected on first init
+
+    # ------------------------------------------------------------------
+    # BaseOCREngine contract
+    # ------------------------------------------------------------------
+
+    @property
+    def engine_name(self) -> str:
+        return "paddleocr"
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._ocr is not None
 
     # ------------------------------------------------------------------
     # Lazy initialisation

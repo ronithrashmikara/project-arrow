@@ -41,12 +41,12 @@ The launcher starts the static workspace, four Vite frontends and, when `.venv` 
 .\stop-local.ps1
 ```
 
-The reporting UI works in offline mode without its OCR model service. To enable extraction, install the branch's full PaddleOCR and TrOCR stack in its own environment and start it on the proxy's port:
+The December 19 demo integrates Sithum's OCR parser refactor and confirmation guard. Hotel reporting stays offline-capable by default. For extraction, install the full OCR stack in its own environment, then start the demo with `-Ocr` (also compatible with `-Built`). Both development and built reporting use port 8020 for OCR. Stop the managed processes using `stop-local.ps1`.
 
 ```powershell
 python -m venv services\ocr-service\.venv
 services\ocr-service\.venv\Scripts\python.exe -m pip install -r services\ocr-service\requirements.txt
-services\ocr-service\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir services\ocr-service --host 127.0.0.1 --port 8020
+.\start-local.ps1 -Ocr -OpenBrowser
 ```
 
 The OCR engine loads its model weights on first inference. The full OCR dependency and model runtime was not installed as part of this local slice.

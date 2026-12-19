@@ -1,4 +1,4 @@
-param([switch]$OpenBrowser, [switch]$Built, [switch]$Admin)
+param([switch]$OpenBrowser, [switch]$Built, [switch]$Admin, [switch]$Ocr)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSCommandPath
@@ -30,6 +30,17 @@ foreach ($app in $apps) {
   Assert-PortAvailable $app.Port
 }
 Assert-PortAvailable 5173
+if ($Ocr) {
+  Assert-PortAvailable 8020
+  $ocrPath = Join-Path $root 'services\ocr-service'
+  $ocrPython = Join-Path $ocrPath '.venv\Scripts\python.exe'
+  if (!(Test-Path $ocrPython)) { throw 'Set up the OCR environment in LOCAL-DEV.md first.' }
+  Push-Location $ocrPath
+  try {
+    & $ocrPython -c 'import uvicorn, paddleocr, paddle, torch, transformers, app.main'
+    if ($LASTEXITCODE) { throw 'OCR dependencies are incomplete. Follow LOCAL-DEV.md or omit -Ocr for offline reporting.' }
+  } finally { Pop-Location }
+}
 $python = Join-Path $root '.venv\Scripts\python.exe'
 if (Test-Path $python) {
   Assert-PortAvailable 8000
@@ -92,6 +103,9 @@ if ($Admin) {
   $env:ARROW_ALLOWED_ORIGINS='http://127.0.0.1:5181'
   Start-CheckedProcess $python @('-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8030','--no-proxy-headers') (Join-Path $root 'backend')
   foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key,$prior[$key]) }
+}
+if ($Ocr) {
+  Start-CheckedProcess $ocrPython @('-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8020') $ocrPath
 }
 $started | ConvertTo-Json | Set-Content -LiteralPath $pidFile -Encoding ascii
 Write-Host 'Project Arrow local UI started at http://127.0.0.1:5173'

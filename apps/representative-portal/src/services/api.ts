@@ -5,7 +5,7 @@ import {
   HumanConfirmationResponse,
 } from '../types/ocr';
 
-const API_BASE_URL = '/api/v1';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') || '/api/v1';
 
 /** Timeout (ms) for the lightweight health-check ping. */
 const HEALTH_CHECK_TIMEOUT_MS = 15_000;

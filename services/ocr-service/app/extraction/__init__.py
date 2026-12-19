@@ -1,6 +1,18 @@
 """Field extraction and post-processing for bills and receipts."""
 
-from .field_parser import BillFieldParser, detect_document_type, field_parser
+from .field_parser import (
+    BillFieldParser,
+    detect_document_type,
+    field_parser,
+    resolve_document_type,
+)
+from .strategies import (
+    BillParserStrategy,
+    ElectricityBillParser,
+    FuelLpgBillParser,
+    GenericBillParser,
+    WaterBillParser,
+)
 from .validators import (
     BillValidationError,
     parse_float_safely,
@@ -16,7 +28,13 @@ from .validators import (
 
 __all__ = [
     "BillFieldParser",
+    "BillParserStrategy",
+    "ElectricityBillParser",
+    "WaterBillParser",
+    "FuelLpgBillParser",
+    "GenericBillParser",
     "detect_document_type",
+    "resolve_document_type",
     "field_parser",
     "BillValidationError",
     "parse_float_safely",

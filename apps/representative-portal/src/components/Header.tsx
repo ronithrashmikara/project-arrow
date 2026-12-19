@@ -45,12 +45,12 @@ export const Header: React.FC<HeaderProps> = ({
                 Project Arrow
               </h1>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-brand-teal-atmospheric/90 border border-brand-teal-mountain text-brand-emerald-mint">
-                R3 · Representative
+                Property Representative
               </span>
             </div>
             <div className="flex items-center gap-1.5 text-[11px] text-brand-seaglass/70">
               <Building2 className="w-3 h-3 text-brand-seaglass/60" />
-              <span>Cinnamon Wild Yala · Bill Capture & OCR</span>
+              <span>Cinnamon Wild Yala · Utility & Sustainability Portal</span>
             </div>
           </div>
         </div>
@@ -69,13 +69,13 @@ export const Header: React.FC<HeaderProps> = ({
               <>
                 <span className="w-2 h-2 rounded-full bg-brand-emerald-electric shadow-glow-emerald" />
                 <Wifi className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Online (Backend Ready)</span>
+                <span className="hidden sm:inline">Online</span>
               </>
             ) : (
               <>
                 <span className="w-2 h-2 rounded-full bg-brand-gold-sunset animate-ping" />
                 <WifiOff className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Offline (Local Queue Active)</span>
+                <span className="hidden sm:inline">Offline · Saving Locally</span>
               </>
             )}
           </div>
@@ -85,7 +85,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={onOpenQueue}
             className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-brand-forest-shadow/80 hover:bg-brand-forest-shadow border border-brand-teal-mountain/60 text-xs font-medium text-brand-seaglass hover:text-brand-white transition-all relative"
-            title="Open Offline Capture Queue"
+            title="View Pending Uploads"
           >
             <HardDriveDownload className="w-3.5 h-3.5 text-brand-emerald-fresh" />
             <span className="hidden sm:inline">Queue</span>

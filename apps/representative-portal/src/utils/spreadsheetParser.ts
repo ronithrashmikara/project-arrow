@@ -99,7 +99,7 @@ function readZipCentralDirectory(view: DataView, bytes: Uint8Array): Map<string,
     }
   }
   if (eocdOffset === -1) {
-    throw new Error('Invalid .xlsx file: ZIP directory not found.');
+    throw new Error('Could not open this Excel file. Please ensure it is a valid .xlsx workbook.');
   }
 
   const cdOffset = view.getUint32(eocdOffset + 16, true);
@@ -138,7 +138,7 @@ async function extractZipEntryText(
 ): Promise<string> {
   const lh = entry.localHeaderOffset;
   if (view.getUint32(lh, true) !== 0x04034b50) {
-    throw new Error(`Corrupt ZIP entry: ${entry.name}`);
+    throw new Error('This Excel file appears to be damaged. Please re-save it and try again.');
   }
   const nameLen = view.getUint16(lh + 26, true);
   const extraLen = view.getUint16(lh + 28, true);
@@ -150,13 +150,13 @@ async function extractZipEntryText(
   }
   if (entry.compressionMethod === 8) {
     if (typeof DecompressionStream === 'undefined') {
-      throw new Error('Browser does not support DecompressionStream for .xlsx files. Please upload .csv instead.');
+      throw new Error('Your browser cannot open .xlsx files directly. Please save the workbook as .csv and upload again.');
     }
     const ds = new DecompressionStream('deflate-raw');
     const stream = new Blob([compressed]).stream().pipeThrough(ds);
     return await new Response(stream).text();
   }
-  throw new Error(`Unsupported ZIP compression method (${entry.compressionMethod}) in .xlsx file.`);
+  throw new Error('This Excel file format is not supported. Please re-save it as a standard .xlsx or .csv file.');
 }
 
 function colRefToIndex(ref: string): number {

@@ -4,6 +4,7 @@ import {
   HumanConfirmationRequest,
   HumanConfirmationResponse,
 } from '../types/ocr';
+import type { OcrApiService } from './contracts';
 
 const API_BASE_URL = 'http://localhost:8000/api/v1';
 
@@ -74,7 +75,7 @@ export async function extractBill(
   }
 
   if (!res.ok) {
-    let errorDetail = `Extraction failed with status ${res.status}`;
+    let errorDetail = `Could not read the bill (error ${res.status}).`;
     try {
       const errJson = await res.json();
       if (errJson.detail) errorDetail = errJson.detail;
@@ -99,7 +100,7 @@ export async function confirmDraft(
   });
 
   if (!res.ok) {
-    let errorDetail = `Confirmation failed with status ${res.status}`;
+    let errorDetail = `Could not submit verification (error ${res.status}).`;
     try {
       const errJson = await res.json();
       if (errJson.detail) errorDetail = errJson.detail;
@@ -109,3 +110,10 @@ export async function confirmDraft(
 
   return await res.json();
 }
+
+/** Default HTTP adapter implementing OcrApiService for dependency injection. */
+export const ocrApiClient: OcrApiService = {
+  checkBackendHealth,
+  extractBill,
+  confirmDraft,
+};

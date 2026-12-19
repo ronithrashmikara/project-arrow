@@ -1,6 +1,7 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { DocumentType, QueuedBill, DraftExtractionResult } from '../types/ocr';
 import { extractBill } from './api';
+import type { OfflineQueueRepository } from './contracts';
 
 const DB_NAME = 'project_arrow_r3_db';
 const DB_VERSION = 1;
@@ -136,3 +137,13 @@ export async function syncQueue(
 
   return { synced: syncedCount, failed: failedCount };
 }
+
+/** Default IndexedDB adapter implementing OfflineQueueRepository. */
+export const offlineQueueRepository: OfflineQueueRepository = {
+  subscribe: subscribeToQueue,
+  getAll: getQueuedBills,
+  enqueue: enqueueBill,
+  remove: removeQueuedBill,
+  update: updateQueuedBill,
+  sync: syncQueue,
+};

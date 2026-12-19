@@ -1,21 +1,19 @@
-import React, { useState, useRef } from 'react';
+import React from 'react';
 import {
   Camera,
   Upload,
   FileText,
   AlertTriangle,
   Zap,
-  Droplets,
-  Flame,
-  Fuel,
   CheckCircle2,
   Image as ImageIcon,
   Loader2,
   HardDriveDownload,
 } from 'lucide-react';
-import { DocumentType, DraftExtractionResult, ImageQualityAssessment } from '../types/ocr';
-import { extractBill } from '../services/api';
-import { enqueueBill } from '../services/offlineQueue';
+import { DraftExtractionResult } from '../types/ocr';
+import { DOCUMENT_TYPES, getBillTypeLabel } from '../config/billTypes';
+import type { OcrExtractionService, OfflineQueueWriter } from '../services/contracts';
+import { useBillCapture } from '../hooks/useBillCapture';
 
 interface BillCaptureProps {
   isOnline: boolean;
@@ -25,14 +23,9 @@ interface BillCaptureProps {
   onExtractionStart?: () => void;
   /** Called when OCR extraction finishes (success or failure) to resume health checks. */
   onExtractionEnd?: () => void;
+  extractionService?: OcrExtractionService;
+  queueWriter?: Pick<OfflineQueueWriter, 'enqueue'>;
 }
-
-const DOCUMENT_TYPES: { id: DocumentType; label: string; icon: React.ElementType; sub: string }[] = [
-  { id: 'electricity_bill', label: 'Electricity', icon: Zap, sub: 'CEB / LECO' },
-  { id: 'water_bill', label: 'Water', icon: Droplets, sub: 'NWSDB' },
-  { id: 'lpg_receipt', label: 'LPG Gas', icon: Flame, sub: 'Litro / Laugfs' },
-  { id: 'generator_fuel', label: 'Fuel / Diesel', icon: Fuel, sub: 'CEYPETCO / LIOC' },
-];
 
 export const BillCapture: React.FC<BillCaptureProps> = ({
   isOnline,
@@ -40,115 +33,35 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
   onQueued,
   onExtractionStart,
   onExtractionEnd,
+  extractionService,
+  queueWriter,
 }) => {
-  const [selectedType, setSelectedType] = useState<DocumentType>('electricity_bill');
-  const [dragActive, setDragActive] = useState<boolean>(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [qualityWarning, setQualityWarning] = useState<ImageQualityAssessment | null>(null);
-  const [offlineSaved, setOfflineSaved] = useState<boolean>(false);
-
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
-
-  const handleFileChange = (file: File) => {
-    setError(null);
-    setQualityWarning(null);
-    setOfflineSaved(false);
-
-    if (!file.type.startsWith('image/')) {
-      setError('Please upload an image file (JPEG, PNG, WebP).');
-      return;
-    }
-
-    if (file.size > 15 * 1024 * 1024) {
-      setError('File size exceeds the 15MB limit.');
-      return;
-    }
-
-    setSelectedFile(file);
-    const objectUrl = URL.createObjectURL(file);
-    setPreviewUrl(objectUrl);
-  };
-
-  const handleDrag = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') {
-      setDragActive(true);
-    } else if (e.type === 'dragleave') {
-      setDragActive(false);
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFileChange(e.dataTransfer.files[0]);
-    }
-  };
-
-  const processBill = async () => {
-    if (!selectedFile) return;
-
-    setLoading(true);
-    setError(null);
-
-    // If offline, store directly in IndexedDB queue (no backend call needed)
-    if (!isOnline) {
-      try {
-        await enqueueBill(selectedFile, selectedFile.name, selectedType);
-        setOfflineSaved(true);
-        setLoading(false);
-        onQueued();
-      } catch (err: any) {
-        setError(err.message || 'Failed to save bill offline.');
-        setLoading(false);
-      }
-      return;
-    }
-
-    // Signal parent to freeze health-check pings for the duration of inference
-    onExtractionStart?.();
-
-    // Send to FastAPI microservice
-    try {
-      const draft = await extractBill(selectedFile, selectedType, selectedFile.name);
-      if (draft.quality_assessment && draft.quality_assessment.warnings?.length > 0) {
-        setQualityWarning(draft.quality_assessment);
-      }
-      setLoading(false);
-      onExtractionEnd?.();
-      onDraftReady(draft, previewUrl || '');
-    } catch (err: any) {
-      onExtractionEnd?.();
-      // If network fails during the request, offer to enqueue offline
-      try {
-        await enqueueBill(selectedFile, selectedFile.name, selectedType);
-        setOfflineSaved(true);
-        setError('Backend unreachable. Bill has been saved to offline queue for automatic sync.');
-        onQueued();
-      } catch {
-        setError(err.message || 'OCR extraction failed.');
-      }
-      setLoading(false);
-    }
-  };
-
-  const clearSelection = () => {
-    setSelectedFile(null);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(null);
-    setQualityWarning(null);
-    setError(null);
-    setOfflineSaved(false);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    if (cameraInputRef.current) cameraInputRef.current.value = '';
-  };
+  const {
+    selectedType,
+    setSelectedType,
+    dragActive,
+    selectedFile,
+    previewUrl,
+    loading,
+    error,
+    qualityWarning,
+    offlineSaved,
+    fileInputRef,
+    cameraInputRef,
+    handleFileChange,
+    handleDrag,
+    handleDrop,
+    processBill,
+    clearSelection,
+  } = useBillCapture({
+    isOnline,
+    onDraftReady,
+    onQueued,
+    onExtractionStart,
+    onExtractionEnd,
+    extractionService,
+    queueWriter,
+  });
 
   return (
     <div className="bg-brand-forest-deep border border-brand-teal-mountain/40 rounded-2xl p-6 shadow-2xl relative overflow-hidden backdrop-blur-sm">
@@ -219,7 +132,7 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
               Drop your bill image here, or <span className="text-brand-emerald-electric underline underline-offset-4">browse</span>
             </h3>
             <p className="text-xs text-brand-seaglass/60 mt-2 max-w-sm">
-              Supports CEB, LECO, NWSDB, and LPG receipts (JPEG, PNG, WebP up to 15MB). Automatic de-skewing & CLAHE applied.
+              Supports CEB, LECO, NWSDB, and LPG receipts (JPEG, PNG, WebP up to 15MB). Image clarity is enhanced automatically.
             </p>
 
             {/* Mobile / Direct Camera Option */}
@@ -284,7 +197,7 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
               <div>
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-teal-atmospheric/60 border border-brand-teal-mountain text-xs text-brand-emerald-mint">
                   <ImageIcon className="w-3.5 h-3.5" />
-                  <span>Ready for OCR Analysis ({DOCUMENT_TYPES.find((d) => d.id === selectedType)?.label})</span>
+                  <span>Ready to Read ({getBillTypeLabel(selectedType)})</span>
                 </div>
 
                 <h4 className="text-lg font-semibold text-brand-white mt-3">
@@ -317,7 +230,7 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
                       Offline Mode Active
                     </div>
                     <p className="text-[11px] text-brand-seaglass/80 mt-1">
-                      You are currently offline. Clicking "Capture & Queue" will store this bill in local IndexedDB storage and auto-sync as soon as your connection is restored.
+                      You are currently offline. Clicking "Save to Offline Queue" will store this bill on your device and upload it automatically when your connection returns.
                     </p>
                   </div>
                 )}

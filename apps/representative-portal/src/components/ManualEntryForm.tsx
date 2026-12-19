@@ -1,200 +1,54 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
-  Gauge,
-  Flame,
-  Recycle,
-  Shirt,
-  Car,
   CheckCircle2,
   HardDriveDownload,
   Loader2,
   AlertCircle,
 } from 'lucide-react';
-import { addLedgerEntry, computeSha256 } from '../services/ledgerStore';
+import {
+  CylinderSizeKg,
+  MANUAL_CATEGORIES,
+  SCOPE_BADGE_STYLES,
+} from '../config/manualCategories';
+import type { LedgerWriter } from '../services/contracts';
+import { useManualEntry } from '../hooks/useManualEntry';
 
 interface ManualEntryFormProps {
   isOnline: boolean;
   onSubmitted?: () => void;
+  ledgerWriter?: Pick<LedgerWriter, 'add'>;
 }
 
-type EntryCategory =
-  | 'sub_meter_electricity'
-  | 'sub_meter_water'
-  | 'lpg_refill'
-  | 'waste_haulage'
-  | 'outsourced_laundry'
-  | 'guest_transport';
-
-interface CategoryMeta {
-  id: EntryCategory;
-  label: string;
-  subLabel: string;
-  scope: 'Scope 1' | 'Scope 2' | 'Scope 3';
-  unit: string;
-  icon: React.ElementType;
-  placeholder: string;
-}
-
-const CATEGORIES: CategoryMeta[] = [
-  {
-    id: 'sub_meter_electricity',
-    label: 'Sub-Meter Electricity',
-    subLabel: 'Generator / Wing Meter',
-    scope: 'Scope 2',
-    unit: 'kWh',
-    icon: Gauge,
-    placeholder: 'e.g. 425.5',
-  },
-  {
-    id: 'sub_meter_water',
-    label: 'Sub-Meter Water',
-    subLabel: 'Borehole / Tank Meter',
-    scope: 'Scope 3',
-    unit: 'm³',
-    icon: Gauge,
-    placeholder: 'e.g. 38.0',
-  },
-  {
-    id: 'lpg_refill',
-    label: 'LPG Cylinder Refills',
-    subLabel: '12.5 kg / 37.5 kg Kitchen',
-    scope: 'Scope 1',
-    unit: 'kg',
-    icon: Flame,
-    placeholder: 'Number of cylinders',
-  },
-  {
-    id: 'waste_haulage',
-    label: 'Waste Haulage',
-    subLabel: 'Solid / Organic Waste',
-    scope: 'Scope 3',
-    unit: 'kg',
-    icon: Recycle,
-    placeholder: 'e.g. 180',
-  },
-  {
-    id: 'outsourced_laundry',
-    label: 'Outsourced Laundry',
-    subLabel: 'Linen Weight Dispatched',
-    scope: 'Scope 3',
-    unit: 'kg',
-    icon: Shirt,
-    placeholder: 'e.g. 310',
-  },
-  {
-    id: 'guest_transport',
-    label: 'Guest Transport',
-    subLabel: 'Safari / Airport Transfers',
-    scope: 'Scope 3',
-    unit: 'km',
-    icon: Car,
-    placeholder: 'e.g. 145',
-  },
-];
-
-export const ManualEntryForm: React.FC<ManualEntryFormProps> = ({ isOnline, onSubmitted }) => {
-  const [category, setCategory] = useState<EntryCategory>('sub_meter_electricity');
-  const [activityDate, setActivityDate] = useState<string>(
-    new Date().toISOString().slice(0, 10),
-  );
-  const [quantity, setQuantity] = useState<string>('');
-  const [cylinderSize, setCylinderSize] = useState<'12.5' | '37.5'>('37.5');
-  const [cylinderCount, setCylinderCount] = useState<string>('1');
-  const [referenceLabel, setReferenceLabel] = useState<string>('');
-  const [submittedBy, setSubmittedBy] = useState<string>('Hotel Sustainability Rep');
-  const [notes, setNotes] = useState<string>('');
-  const [submitting, setSubmitting] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [successInfo, setSuccessInfo] = useState<{
-    summary: string;
-    hash: string;
-    offline: boolean;
-  } | null>(null);
-
-  const selectedMeta = CATEGORIES.find((c) => c.id === category) || CATEGORIES[0];
-  const isLpg = category === 'lpg_refill';
-
-  const computedLpgKg = isLpg
-    ? (parseFloat(cylinderCount) || 0) * parseFloat(cylinderSize)
-    : 0;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSuccessInfo(null);
-
-    const finalNumeric = isLpg ? computedLpgKg : parseFloat(quantity);
-    if (!finalNumeric || finalNumeric <= 0 || Number.isNaN(finalNumeric)) {
-      setError(
-        isLpg
-          ? 'Please enter a valid number of LPG cylinders (at least 1).'
-          : `Please enter a valid positive value in ${selectedMeta.unit}.`,
-      );
-      return;
-    }
-
-    if (!submittedBy.trim()) {
-      setError('Please enter your name or staff ID.');
-      return;
-    }
-
-    setSubmitting(true);
-
-    try {
-      const timestamp = new Date().toISOString();
-      const payload = {
-        category,
-        scope: selectedMeta.scope,
-        quantity: finalNumeric,
-        unit: selectedMeta.unit,
-        activityDate,
-        referenceLabel: isLpg
-          ? `${cylinderCount} × ${cylinderSize}kg cylinders`
-          : referenceLabel.trim() || selectedMeta.label,
-        notes: notes.trim(),
-        submittedBy: submittedBy.trim(),
-        timestamp,
-      };
-
-      const evidenceHash = await computeSha256(JSON.stringify(payload));
-      const summaryValue = isLpg
-        ? `${finalNumeric.toLocaleString()} kg (${cylinderCount} × ${cylinderSize}kg)`
-        : `${finalNumeric.toLocaleString()} ${selectedMeta.unit}`;
-
-      addLedgerEntry({
-        id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        source: 'manual_entry',
-        category: selectedMeta.label,
-        scope: selectedMeta.scope,
-        summaryValue,
-        numericValue: finalNumeric,
-        unit: selectedMeta.unit,
-        periodOrDate: activityDate,
-        accountOrRef: payload.referenceLabel,
-        submittedBy: submittedBy.trim(),
-        timestamp,
-        evidenceHash,
-        syncStatus: isOnline ? 'synced' : 'queued_offline',
-        details: payload,
-      });
-
-      setSuccessInfo({
-        summary: `${selectedMeta.label}: ${summaryValue}`,
-        hash: evidenceHash,
-        offline: !isOnline,
-      });
-
-      setQuantity('');
-      setCylinderCount('1');
-      setReferenceLabel('');
-      setNotes('');
-      onSubmitted?.();
-    } catch (err: any) {
-      setError(err?.message || 'Unable to save entry. Please try again.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+export const ManualEntryForm: React.FC<ManualEntryFormProps> = ({
+  isOnline,
+  onSubmitted,
+  ledgerWriter,
+}) => {
+  const {
+    category,
+    selectCategory,
+    selectedMeta,
+    isLpg,
+    computedLpgKg,
+    activityDate,
+    setActivityDate,
+    quantity,
+    setQuantity,
+    cylinderSize,
+    setCylinderSize,
+    cylinderCount,
+    setCylinderCount,
+    referenceLabel,
+    setReferenceLabel,
+    submittedBy,
+    setSubmittedBy,
+    notes,
+    setNotes,
+    submitting,
+    error,
+    successInfo,
+    handleSubmit,
+  } = useManualEntry({ isOnline, onSubmitted, ledgerWriter });
 
   return (
     <div className="bg-brand-forest-deep border border-brand-teal-mountain/40 rounded-2xl p-6 shadow-2xl space-y-6">
@@ -213,13 +67,7 @@ export const ManualEntryForm: React.FC<ManualEntryFormProps> = ({ isOnline, onSu
         </div>
 
         <span
-          className={`self-start sm:self-auto px-3 py-1 rounded-full text-xs font-semibold border ${
-            selectedMeta.scope === 'Scope 1'
-              ? 'bg-brand-gold-sunset/15 border-brand-gold-sunset/40 text-brand-gold-sunset'
-              : selectedMeta.scope === 'Scope 2'
-                ? 'bg-brand-emerald-electric/15 border-brand-emerald-electric/40 text-brand-emerald-mint'
-                : 'bg-brand-teal-atmospheric/70 border-brand-teal-mountain text-brand-seaglass'
-          }`}
+          className={`self-start sm:self-auto px-3 py-1 rounded-full text-xs font-semibold border ${SCOPE_BADGE_STYLES[selectedMeta.scope]}`}
         >
           {selectedMeta.scope}
         </span>
@@ -227,18 +75,14 @@ export const ManualEntryForm: React.FC<ManualEntryFormProps> = ({ isOnline, onSu
 
       {/* Category Selector Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {CATEGORIES.map((item) => {
+        {MANUAL_CATEGORIES.map((item) => {
           const Icon = item.icon;
           const active = item.id === category;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => {
-                setCategory(item.id);
-                setError(null);
-                setSuccessInfo(null);
-              }}
+              onClick={() => selectCategory(item.id)}
               className={`flex items-start gap-3 p-3.5 rounded-xl border text-left transition-all ${
                 active
                   ? 'bg-brand-teal-atmospheric/90 border-brand-emerald-electric/70 text-brand-white shadow-glow-emerald/20'
@@ -289,7 +133,7 @@ export const ManualEntryForm: React.FC<ManualEntryFormProps> = ({ isOnline, onSu
                 </label>
                 <select
                   value={cylinderSize}
-                  onChange={(e) => setCylinderSize(e.target.value as '12.5' | '37.5')}
+                  onChange={(e) => setCylinderSize(e.target.value as CylinderSizeKg)}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-brand-midnight border border-brand-teal-mountain/60 text-sm text-brand-white focus:outline-none focus:border-brand-emerald-electric"
                 >
                   <option value="12.5">12.5 kg (Domestic)</option>
@@ -420,7 +264,7 @@ export const ManualEntryForm: React.FC<ManualEntryFormProps> = ({ isOnline, onSu
               </span>
             </div>
             <div className="text-[11px] text-brand-seaglass/70 font-mono truncate">
-              Evidence Hash: {successInfo.hash}
+              Verification Code: {successInfo.hash}
             </div>
           </div>
         )}

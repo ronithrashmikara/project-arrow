@@ -1,4 +1,5 @@
 import { DocumentType } from '../types/ocr';
+import type { LedgerRepository } from './contracts';
 
 export type LedgerSource = 'ocr_bill' | 'manual_entry' | 'excel_import';
 
@@ -182,3 +183,13 @@ export function buildOcrLedgerEntry(params: {
     details: verifiedFields,
   };
 }
+
+/** Default localStorage adapter implementing LedgerRepository. */
+export const ledgerRepository: LedgerRepository = {
+  subscribe: subscribeToLedger,
+  getAll: getLedgerEntries,
+  add: addLedgerEntry,
+  addMany: addLedgerEntries,
+  syncOfflineEntries: syncOfflineManualEntries,
+  clear: clearLedgerEntries,
+};

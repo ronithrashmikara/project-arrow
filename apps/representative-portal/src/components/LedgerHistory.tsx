@@ -9,10 +9,12 @@ import {
   HardDriveDownload,
   Trash2,
 } from 'lucide-react';
-import { clearLedgerEntries, LedgerEntry, LedgerSource } from '../services/ledgerStore';
+import { ledgerRepository, LedgerEntry, LedgerSource } from '../services/ledgerStore';
+import { filterLedgerEntries, LedgerSourceFilter } from '../utils/ledgerFilters';
 
 interface LedgerHistoryProps {
   entries: LedgerEntry[];
+  onClearHistory?: () => void;
 }
 
 const SOURCE_LABELS: Record<LedgerSource, string> = {
@@ -21,25 +23,23 @@ const SOURCE_LABELS: Record<LedgerSource, string> = {
   excel_import: 'TTVC Import',
 };
 
-export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
+const SOURCE_FILTERS: readonly LedgerSourceFilter[] = [
+  'all',
+  'ocr_bill',
+  'manual_entry',
+  'excel_import',
+];
+
+export const LedgerHistory: React.FC<LedgerHistoryProps> = ({
+  entries,
+  onClearHistory = ledgerRepository.clear,
+}) => {
   const [search, setSearch] = useState<string>('');
-  const [sourceFilter, setSourceFilter] = useState<'all' | LedgerSource>('all');
+  const [sourceFilter, setSourceFilter] = useState<LedgerSourceFilter>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState<boolean>(false);
 
-  const filtered = entries.filter((entry) => {
-    if (sourceFilter !== 'all' && entry.source !== sourceFilter) return false;
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return (
-      entry.category.toLowerCase().includes(q) ||
-      entry.summaryValue.toLowerCase().includes(q) ||
-      (entry.accountOrRef || '').toLowerCase().includes(q) ||
-      entry.periodOrDate.toLowerCase().includes(q) ||
-      entry.submittedBy.toLowerCase().includes(q) ||
-      entry.evidenceHash.toLowerCase().includes(q)
-    );
-  });
+  const filtered = filterLedgerEntries(entries, sourceFilter, search);
 
   const copyHash = async (id: string, hash: string) => {
     try {
@@ -63,7 +63,7 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
             </h2>
           </div>
           <p className="text-xs text-brand-seaglass/70 mt-1">
-            Verified utility bills, manual activity records, and imported TTVC workbook entries with SHA-256 evidence hashes.
+            Verified utility bills, manual activity records, and imported workbook entries with digital verification codes.
           </p>
         </div>
 
@@ -91,7 +91,7 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
               <button
                 type="button"
                 onClick={() => {
-                  clearLedgerEntries();
+                  onClearHistory();
                   setConfirmClear(false);
                 }}
                 className="px-3 py-2 rounded-xl bg-brand-copper-warm text-brand-white text-xs font-semibold hover:bg-brand-gold-sunset hover:text-brand-midnight transition-colors"
@@ -116,7 +116,7 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
           <Search className="w-4 h-4 text-brand-seaglass/50 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Search by account, category, period, or hash..."
+            placeholder="Search by account, category, period, or code..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-10 pr-3.5 py-2 rounded-xl bg-brand-midnight border border-brand-teal-mountain/60 text-xs text-brand-white placeholder:text-brand-seaglass/40 focus:outline-none focus:border-brand-emerald-electric"
@@ -124,7 +124,7 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {(['all', 'ocr_bill', 'manual_entry', 'excel_import'] as const).map((tab) => (
+          {SOURCE_FILTERS.map((tab) => (
             <button
               key={tab}
               type="button"
@@ -147,7 +147,7 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
           <Clock className="w-8 h-8 text-brand-seaglass/40 mx-auto" />
           <p className="text-sm font-medium text-brand-white">No confirmed records yet</p>
           <p className="text-xs text-brand-seaglass/60">
-            Confirmed bills, manual readings, and imported spreadsheets will appear here with their evidence hashes.
+            Confirmed bills, manual readings, and imported spreadsheets will appear here with their verification codes.
           </p>
         </div>
       ) : (
@@ -161,7 +161,7 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
                 <th className="py-3 px-4 font-semibold">Confirmed Value</th>
                 <th className="py-3 px-4 font-semibold">Period / Ref</th>
                 <th className="py-3 px-4 font-semibold">Status</th>
-                <th className="py-3 px-4 font-semibold">SHA-256 Evidence Hash</th>
+                <th className="py-3 px-4 font-semibold">Verification Code</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-brand-teal-mountain/25">
@@ -223,7 +223,7 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
                         type="button"
                         onClick={() => copyHash(entry.id, entry.evidenceHash)}
                         className="p-1 rounded hover:bg-brand-forest-shadow text-brand-seaglass/60 hover:text-brand-white transition-colors"
-                        title="Copy full SHA-256 hash"
+                        title="Copy full verification code"
                       >
                         {copiedId === entry.id ? (
                           <Check className="w-3.5 h-3.5 text-brand-emerald-electric" />

@@ -8,14 +8,19 @@ from datetime import datetime
 from typing import Dict, List, Optional
 import uuid
 
+from app.hitl.interfaces import ReviewRepositoryProtocol
 from app.schemas.ocr import (
     DraftExtractionResult,
     ExtractionStatus,
 )
 
 
-class ReviewRepository:
-    """In-memory repository for OCR drafts awaiting human confirmation."""
+class ReviewRepository(ReviewRepositoryProtocol):
+    """In-memory repository for OCR drafts awaiting human confirmation.
+
+    Implements ``ReviewRepositoryProtocol`` (reader + writer); a PostgreSQL
+    repository can replace it by implementing the same protocol.
+    """
 
     def __init__(self):
         self._store: Dict[str, DraftExtractionResult] = {}

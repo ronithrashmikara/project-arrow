@@ -4,11 +4,10 @@ import hashlib
 from typing import Optional
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 
+from app.api.deps import DraftReaderDep, DraftWriterDep, OCRRouterDep
 from app.config import settings
 from app.extraction.field_parser import field_parser, resolve_document_type
-from app.hitl.review_service import review_store
 from app.preprocessing.pipeline import default_pipeline
-from app.engines.router import ocr_router
 from app.schemas.ocr import (
     DocumentType,
     DraftExtractionResult,
@@ -27,6 +26,8 @@ router = APIRouter(prefix="/ocr", tags=["OCR Extraction"])
                 "and parses domain fields into a PENDING_REVIEW draft.",
 )
 async def extract_bill(
+    review_repo: DraftWriterDep,
+    router_svc: OCRRouterDep,
     file: UploadFile = File(..., description="Utility bill image (JPEG, PNG, WebP, etc.)"),
     bill_type: Optional[str] = Form(
         None,
@@ -75,7 +76,7 @@ async def extract_bill(
 
     # 5. Dual OCR Engine Routing
     try:
-        extracted_tokens = ocr_router.route_document(preprocessed.enhanced_image)
+        extracted_tokens = router_svc.route_document(preprocessed.enhanced_image)
     except Exception as exc:
         # If engines fail (e.g. missing weights in lightweight env), fail gracefully
         raise HTTPException(
@@ -120,7 +121,7 @@ async def extract_bill(
     )
 
     # 9. Store in HITL review repository
-    review_store.save_draft(draft)
+    review_repo.save_draft(draft)
 
     return draft
 
@@ -130,9 +131,9 @@ async def extract_bill(
     response_model=DraftExtractionResult,
     summary="Get pending extraction draft",
 )
-async def get_draft(draft_id: str) -> DraftExtractionResult:
+async def get_draft(draft_id: str, review_repo: DraftReaderDep) -> DraftExtractionResult:
     """Retrieve an existing OCR draft for frontend review and confirmation."""
-    draft = review_store.get_draft(draft_id)
+    draft = review_repo.get_draft(draft_id)
     if not draft:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

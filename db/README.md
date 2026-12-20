@@ -79,7 +79,14 @@ Row-Level Security (`ENABLE ROW LEVEL SECURITY` / `CREATE POLICY`) is intentiona
 - **Legacy OCR/audit tables scoped by nullable `property_uuid UUID`:** `ocr_drafts`, `confirmed_utility_bills`, `manual_activity_entries`, `audit_logs`.
 - **User-scoped tables (`user_id UUID`):** `property_users`, `consents`, `notifications`, `import_jobs`.
 - **Append-only audit trail:** `audit_logs` must only allow `INSERT` and `SELECT` for application roles — never grant `UPDATE` or `DELETE`.
-- **Small-group suppression:** `vw_district_category_emissions` enforces `HAVING COUNT(DISTINCT property_id) >= 5` so regional/category benchmarks never expose individual hotels.
+- **Small-group suppression:** Only five or more distinct verified/locked properties with matching results can publish a group. The average is NULL unless five properties also supply intensity. A threshold alone does not guarantee anonymity.
+- **View access:** Both analytics views use caller permissions (PostgreSQL 15+). Configure underlying privileges and RLS before exposing data. Do not grant public access to raw tables to make a benchmark work.
+
+After 001–007, run this rollback-only regression in a disposable database:
+
+~~~bash
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f db/tests/benchmark_privacy.sql
+~~~
 
 ---
 

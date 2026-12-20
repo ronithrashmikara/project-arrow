@@ -170,7 +170,7 @@ CREATE INDEX IF NOT EXISTS idx_ai_insights_created_at ON ai_insights (created_at
 -- Combines monthly submissions, property metadata, and the latest calculated
 -- emission_results row for each submission.
 -- ----------------------------------------------------------------------------
-CREATE OR REPLACE VIEW vw_monthly_property_summary AS
+CREATE OR REPLACE VIEW vw_monthly_property_summary WITH (security_invoker = true) AS
 SELECT
     ms.property_id,
     p.pseudonym,
@@ -204,7 +204,8 @@ LEFT JOIN LATERAL (
         r.is_estimated
     FROM emission_results AS r
     WHERE r.submission_id = ms.id
-    ORDER BY r.calculated_at DESC
+      AND r.property_id = ms.property_id
+    ORDER BY r.calculated_at DESC, r.id DESC
     LIMIT 1
 ) AS er ON TRUE;
 
@@ -213,17 +214,20 @@ LEFT JOIN LATERAL (
 -- Privacy-preserving regional/category benchmarks over verified submissions.
 -- Enforces k-anonymity small-group suppression (HAVING >= 5 distinct properties).
 -- ----------------------------------------------------------------------------
-CREATE OR REPLACE VIEW vw_district_category_emissions AS
+CREATE OR REPLACE VIEW vw_district_category_emissions WITH (security_invoker = true) AS
 SELECT
     district_name,
     category_name,
     size_band,
     period,
     COUNT(DISTINCT property_id) AS property_count,
-    AVG(kg_per_guest_night) AS avg_kg_per_guest_night,
+    -- A zero-night month can contribute emissions without contributing intensity.
+    CASE WHEN COUNT(DISTINCT property_id) FILTER (WHERE kg_per_guest_night IS NOT NULL) >= 5
+         THEN AVG(kg_per_guest_night) END AS avg_kg_per_guest_night,
     SUM(total_kg) AS total_emissions_kg
 FROM vw_monthly_property_summary
 WHERE status IN ('verified', 'locked')
+  AND total_kg IS NOT NULL
 GROUP BY
     district_name,
     category_name,

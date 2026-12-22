@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from evidence import sha256_bytes
 from evidence.anomaly import score_batch, score_item
+from evidence.hashing import difference_hash, is_near_duplicate
 from evidence.store import EvidenceStore
 
 MAX_BYTES = 15 * 1024 * 1024  # 15 MB per upload
@@ -79,6 +80,27 @@ def batches():
 async def verify(file: UploadFile = File(...)):
     data = await read_upload(file)
     return store.verify(file.filename, data)
+
+
+@app.post("/evidence/check-duplicate")
+async def check_duplicate(file: UploadFile = File(...)):
+    """Check if an uploaded bill image is an exact or near duplicate."""
+    data = await read_upload(file)
+    sha = sha256_bytes(data)
+    phash = difference_hash(data)
+    db_pending = store.list_pending()
+
+    exact = [i for i in db_pending if i["sha256"] == sha]
+    near = [i for i in db_pending if is_near_duplicate(phash, i.get("phash"))]
+
+    return {
+        "filename": file.filename,
+        "sha256": sha,
+        "phash": phash,
+        "exact_duplicates": len(exact),
+        "near_duplicates": len(near),
+        "is_duplicate": bool(exact or near),
+    }
 
 
 @app.get("/queue")

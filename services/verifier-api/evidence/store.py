@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from evidence import sha256_bytes
+from evidence.hashing import difference_hash, is_near_duplicate
 from evidence.merkle import get_proof, get_root, verify_proof
 
 
@@ -31,13 +32,21 @@ class EvidenceStore:
 
     def register(self, filename: str, data: bytes, submission_id: str | None = None) -> dict[str, Any]:
         sha = sha256_bytes(data)
+        phash = difference_hash(data)
         db = self._load()
 
-        # Count duplicates across pending + sealed batches
         dup_count = 0
+        near_dups = []
+
         for item in db["pending"]:
             if item["sha256"] == sha:
                 dup_count += 1
+            if is_near_duplicate(phash, item.get("phash")):
+                near_dups.append({
+                    "id": item.get("id"),
+                    "filename": item.get("filename"),
+                    "phash": item.get("phash"),
+                })
         for batch in db["batches"]:
             if any(h == sha for h in batch.get("hashes", [])):
                 dup_count += 1
@@ -46,9 +55,11 @@ class EvidenceStore:
             "id": str(uuid.uuid4()),
             "filename": filename,
             "sha256": sha,
+            "phash": phash,
             "size": len(data),
             "submission_id": submission_id,
             "duplicate_count": dup_count,
+            "near_duplicates": near_dups,
             "registered_at": datetime.now(timezone.utc).isoformat(),
         }
         db["pending"].append(item)

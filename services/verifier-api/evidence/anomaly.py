@@ -14,31 +14,37 @@ except ImportError:
 
 
 def _synthetic_features(item: dict[str, Any]) -> list[float]:
-    """Extract numeric features from an evidence store item."""
     size = float(item.get("size", 0))
-    # Known duplicate / multiple submissions
     dup_count = float(item.get("duplicate_count", 0))
-    # Optional metadata if present
+    near_count = float(len(item.get("near_duplicates") or []))
     amount = float(item.get("amount", 0))
     days_after = float(item.get("days_after_period", 0))
     return [
         math.log1p(size),
         dup_count,
+        near_count,
         math.log1p(max(amount, 0)),
         max(days_after, 0),
     ]
 
 
 def score_item(item: dict[str, Any], peer_items: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Return risk_score (0-100) and explanation strings for one evidence item."""
     reasons: list[str] = []
     score = 0.0
 
-    # 1) Duplicate bill check
+    # 1) Exact duplicate bill check
     dup = int(item.get("duplicate_count", 0))
     if dup > 0:
         score += 40
         reasons.append(f"Duplicate hash detected ({dup} other submission(s) share this fingerprint)")
+
+    # 1b) Near-duplicate bill image check (perceptual hash)
+    near_dups = item.get("near_duplicates") or []
+    if near_dups:
+        score += 30
+        reasons.append(
+            f"Near-duplicate bill image detected ({len(near_dups)} similar submission(s) by perceptual hash)"
+        )
 
     # 2) Unusually large file / bill amount
     size = int(item.get("size", 0))
@@ -64,9 +70,7 @@ def score_item(item: dict[str, Any], peer_items: list[dict[str, Any]] | None = N
         model = IsolationForest(n_estimators=100, contamination="auto", random_state=42)
         model.fit(X)
         preds = model.predict(X)
-        raw = model.decision_function(X)
         if preds[-1] == -1:
-            # Outlier relative to peers
             score += 25
             reasons.append("Isolation Forest flagged this as an outlier vs peer submissions")
 
@@ -83,5 +87,4 @@ def score_item(item: dict[str, Any], peer_items: list[dict[str, Any]] | None = N
 
 
 def score_batch(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Score all items together so Isolation Forest can compare peers."""
     return [score_item(item, items) for item in items]

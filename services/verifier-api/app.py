@@ -4,6 +4,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from evidence import sha256_bytes
+from evidence.anomaly import score_batch, score_item
 from evidence.store import EvidenceStore
 
 MAX_BYTES = 15 * 1024 * 1024  # 15 MB per upload
@@ -54,7 +55,10 @@ def pending():
 @app.delete("/evidence/pending/{sha256}")
 def delete_pending(sha256: str):
     if not store.delete_pending(sha256):
-        raise HTTPException(status_code=404, detail="Not found among pending items (sealed items cannot be removed).")
+        raise HTTPException(
+            status_code=404,
+            detail="Not found among pending items (sealed items cannot be removed).",
+        )
     return {"deleted": sha256}
 
 
@@ -75,3 +79,23 @@ def batches():
 async def verify(file: UploadFile = File(...)):
     data = await read_upload(file)
     return store.verify(file.filename, data)
+
+
+@app.get("/queue")
+def risk_sorted_queue():
+    """Deliverable 1: risk-sorted verification queue."""
+    pending = store.list_pending()
+    scored = score_batch(pending)
+    enriched = []
+    for item, risk in zip(pending, scored):
+        merged = dict(item)
+        merged.update(risk)
+        enriched.append(merged)
+    enriched.sort(key=lambda x: x.get("risk_score", 0), reverse=True)
+    return {"count": len(enriched), "items": enriched}
+
+
+@app.post("/risk/score")
+def risk_score(payload: dict):
+    """Score a single evidence item (manual/test use)."""
+    return score_item(payload)

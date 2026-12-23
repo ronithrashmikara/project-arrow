@@ -18,12 +18,13 @@ This directory contains the platform-wide, ordered SQL migrations for **Project 
 | `006` | `migrations/006_analytics_and_engagement.sql` | Leaderboards, badges, targets, scenarios, reports, AI insights, benchmarking views | 6 tables + 2 views (`vw_monthly_property_summary`, `vw_district_category_emissions`) |
 | `007` | `migrations/007_seed_lookups.sql` | Idempotent Sri Lankan lookup & draft starter factor seeds (no PII / no hotel records) | 25 districts, 13 SLTDA categories, 30 food categories, 1 draft factor version + 7 draft factors |
 | `008` | `migrations/008_inventory.sql` | One-time inventory upgrade | Revision history, receipt groups, unit conversions, emission breakdowns, forecast and export records |
+| `009` | `migrations/009_seal_updated_approvals.sql` | One-time approval update | Seal revisions when decisions change to approved |
 
 **Baseline before `008`:** `33` tables (`30` core platform tables + `3` OCR capture tables) and `2` analytics views.
 
 ---
 
-## 2. How to Run (`001` → `008`)
+## 2. How to Run (`001` → `009`)
 
 Baseline scripts `001` through `007` are designed to be idempotent (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, `CREATE OR REPLACE VIEW`, `INSERT ... ON CONFLICT DO NOTHING`) and must be executed strictly in numerical order `001` through `007`.
 
@@ -59,12 +60,13 @@ done
 
 ---
 
-### Required final step for both options: apply 008 once
+### Required final step for both options: apply 008 then 009 once each
 
 After 007, run the following from the repository root or execute the whole file in the Supabase SQL Editor. Record success and do not replay this upgrade.
 
 ~~~bash
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f db/migrations/008_inventory.sql
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f db/migrations/009_seal_updated_approvals.sql
 ~~~
 
 Back up first. Non-month-start periods, duplicate evidence hashes within a property and submission, or inconsistent submission/property links can abort the transaction. Reconcile offending records before retrying. Existing submissions start at revision 1 and existing calculations are labeled `legacy`.
@@ -85,7 +87,7 @@ A correction archives the prior revision (see `submission_revisions`) and copies
 
 Inventory returns one row per calendar month. Only current verified or locked submissions whose latest result is not estimated contribute data. NULL means missing or ineligible, not zero. Check coverage before summing. The schema stores breakdowns, forecasts and export metadata but does not calculate emissions, train models or generate files.
 
-Run all SQL regressions on a disposable database after applying 008:
+Run all SQL regressions on a disposable database after applying 009:
 
 ~~~bash
 for f in db/tests/*.sql; do

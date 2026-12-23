@@ -37,5 +37,17 @@ BEGIN
         UPDATE monthly_submissions SET status='verified' WHERE id=s;
         RAISE EXCEPTION 'Approval reused';
     EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Approval required' THEN RAISE; END IF; END;
+    INSERT INTO verifications(submission_id,property_id,decision) VALUES(s,h,'flagged');
+    BEGIN
+        UPDATE verifications SET decision='approved' WHERE submission_id=s;
+        RAISE EXCEPTION 'Draft approval accepted';
+    EXCEPTION WHEN raise_exception THEN
+        IF SQLERRM<>'Submit current revision before approval' THEN RAISE; END IF;
+    END;
+    UPDATE monthly_submissions SET status='submitted' WHERE id=s;
+    UPDATE verifications SET decision='approved' WHERE submission_id=s;
+    IF NOT EXISTS (SELECT FROM monthly_submissions WHERE id=s AND status='verified') THEN
+        RAISE EXCEPTION 'Updated approval did not seal revision';
+    END IF;
 END $$;
 ROLLBACK;

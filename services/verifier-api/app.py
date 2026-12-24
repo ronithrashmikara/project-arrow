@@ -1,4 +1,6 @@
 import os
+import uuid
+from datetime import datetime, timezone
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from evidence import sha256_bytes
 from evidence.anomaly import score_batch, score_item
 from evidence.hashing import difference_hash, is_near_duplicate
+from evidence.signing import sign_statement, verify_statement
 from evidence.store import EvidenceStore
 
 MAX_BYTES = 15 * 1024 * 1024  # 15 MB per upload
@@ -84,7 +87,7 @@ async def verify(file: UploadFile = File(...)):
 
 @app.post("/evidence/check-duplicate")
 async def check_duplicate(file: UploadFile = File(...)):
-    """Check if an uploaded bill image is an exact or near duplicate."""
+    """Deliverable 3: check if an uploaded bill image is an exact or near duplicate."""
     data = await read_upload(file)
     sha = sha256_bytes(data)
     phash = difference_hash(data)
@@ -121,3 +124,52 @@ def risk_sorted_queue():
 def risk_score(payload: dict):
     """Score a single evidence item (manual/test use)."""
     return score_item(payload)
+
+
+# ---------- Deliverable 6: Digitally signed verification statements ----------
+
+@app.post("/statements/sign")
+def create_signed_statement(payload: dict):
+    """Sign a verification statement and store it."""
+    statement = dict(payload)
+    statement.setdefault("issued_at", datetime.now(timezone.utc).isoformat())
+    signed = sign_statement(statement)
+    sid = str(uuid.uuid4())
+    store.add_signed_statement(sid, signed)
+    return {"id": sid, **signed}
+
+
+@app.get("/statements")
+def list_statements():
+    return store.list_signed_statements()
+
+
+@app.get("/statements/{statement_id}")
+def get_statement(statement_id: str):
+    s = store.get_signed_statement(statement_id)
+    if not s:
+        raise HTTPException(status_code=404, detail="Statement not found")
+    return s
+
+
+@app.post("/statements/verify")
+def verify_signed_statement(payload: dict):
+    return {"valid": verify_statement(payload)}
+
+
+# ---------- Deliverable 7: Public proof verification (QR target) ----------
+
+@app.get("/public/proof/{statement_id}")
+def public_proof(statement_id: str):
+    """Public endpoint (no auth) — QR code points here to verify a proof."""
+    s = store.get_signed_statement(statement_id)
+    if not s:
+        raise HTTPException(status_code=404, detail="Proof not found")
+    return {
+        "id": statement_id,
+        "statement": s["statement"],
+        "signature": s["signature"],
+        "public_key": s["public_key"],
+        "algorithm": s["algorithm"],
+        "signature_valid": verify_statement(s),
+    }

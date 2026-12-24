@@ -1,4 +1,4 @@
-"""Evidence store: register files, keep pending items, seal batches with Merkle roots, verify proofs."""
+"""Evidence store: register files, pending items, Merkle batches, verify proofs, signed statements."""
 from __future__ import annotations
 
 import json
@@ -20,11 +20,15 @@ class EvidenceStore:
     def _ensure(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         if not os.path.exists(self.path):
-            self._save({"pending": [], "batches": []})
+            self._save({"pending": [], "batches": [], "signed_statements": []})
 
     def _load(self) -> dict[str, Any]:
         with open(self.path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        data.setdefault("pending", [])
+        data.setdefault("batches", [])
+        data.setdefault("signed_statements", [])
+        return data
 
     def _save(self, data: dict[str, Any]):
         with open(self.path, "w", encoding="utf-8") as f:
@@ -131,3 +135,20 @@ class EvidenceStore:
             "valid": False,
             "message": "Not found in any sealed batch.",
         }
+
+    # ---------- Signed statements ----------
+
+    def add_signed_statement(self, statement_id: str, signed: dict[str, Any]) -> None:
+        db = self._load()
+        db["signed_statements"].append({"id": statement_id, **signed})
+        self._save(db)
+
+    def get_signed_statement(self, statement_id: str) -> dict[str, Any] | None:
+        db = self._load()
+        for s in db["signed_statements"]:
+            if s["id"] == statement_id:
+                return s
+        return None
+
+    def list_signed_statements(self) -> list[dict[str, Any]]:
+        return self._load()["signed_statements"]

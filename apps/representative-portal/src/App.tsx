@@ -16,9 +16,11 @@ import {
 } from './types/ocr';
 import { checkBackendHealth } from './services/api';
 import {
+  isEligibleForAutoSync,
   subscribeToQueue,
   syncQueue,
 } from './services/offlineQueue';
+import { subscribeToServiceWorkerSync } from './services/swRegistration';
 import {
   addLedgerEntry,
   buildOcrLedgerEntry,
@@ -103,27 +105,41 @@ export const App: React.FC = () => {
     return unsubscribe;
   }, []);
 
-  // Automatic Background Sync when network returns online
+  // Automatic Background Sync when network/backend recovers or Service Worker triggers sync
   useEffect(() => {
     if (isOnline) {
       syncOfflineManualEntries();
-      const pending = queue.filter((b) => b.status === 'pending' || b.status === 'failed');
-      if (pending.length > 0 && !isSyncing) {
-        handleSync();
+      const autoRetryable = queue.filter((b) => isEligibleForAutoSync(b));
+      if (autoRetryable.length > 0 && !isSyncing) {
+        handleSync(false);
       }
     }
   }, [isOnline]);
 
-  const handleSync = async () => {
+  // Listen for Service Worker Background Sync wake-up messages
+  useEffect(() => {
+    const unsubscribe = subscribeToServiceWorkerSync(() => {
+      if (navigator.onLine && !isSyncing) {
+        handleSync(false);
+      }
+    });
+    return unsubscribe;
+  }, [isSyncing]);
+
+  const handleSync = async (forceRetryExhausted: boolean = true) => {
+    if (!isOnline && !navigator.onLine) return;
     setIsSyncing(true);
     try {
-      await syncQueue((bill, draft) => {
-        if (!activeDraft && !confirmedResult) {
-          setActiveDraft(draft);
-          setActivePreviewUrl(bill.previewUrl || '');
-          setActiveTab('ocr');
-        }
-      });
+      await syncQueue(
+        (bill, draft) => {
+          if (!activeDraft && !confirmedResult) {
+            setActiveDraft(draft);
+            setActivePreviewUrl(bill.previewUrl || '');
+            setActiveTab('ocr');
+          }
+        },
+        { forceRetryExhausted },
+      );
       syncOfflineManualEntries();
     } catch {}
     setIsSyncing(false);
@@ -174,7 +190,7 @@ export const App: React.FC = () => {
         isOnline={isOnline}
         queue={queue}
         onOpenQueue={() => setQueueDrawerOpen(true)}
-        onSync={handleSync}
+        onSync={() => handleSync(true)}
         isSyncing={isSyncing}
       />
 

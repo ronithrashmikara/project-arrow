@@ -80,6 +80,8 @@ export interface HumanConfirmationResponse {
   message: string;
 }
 
+export type QueuedBillStatus = 'queued' | 'pending' | 'syncing' | 'synced' | 'failed';
+
 export interface QueuedBill {
   id: string;
   blob: Blob;
@@ -88,7 +90,12 @@ export interface QueuedBill {
   fileSize: number;
   documentType: DocumentType;
   capturedAt: string;
-  status: 'pending' | 'syncing' | 'synced' | 'failed';
+  status: QueuedBillStatus;
+  retryCount: number;
+  maxRetries?: number;
+  lastError?: string;
   error?: string;
+  lastAttemptAt?: string;
+  nextRetryAt?: string;
   extractedDraft?: DraftExtractionResult;
 }

@@ -1,0 +1,511 @@
+"""In-memory repository and validation engine for LPG Cylinder Entry & TTVC Import.
+
+Structured behind LpgTtvcRepositoryProtocol so it can be swapped cleanly for a
+PostgreSQL / Supabase repository backed by `energy_entries`, `evidence`, and
+`import_jobs`.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+import math
+import re
+from typing import Dict, List, Optional, Protocol, Set, Tuple, Union, runtime_checkable
+import uuid
+
+from app.schemas.lpg_ttvc import (
+    LpgEntryCreate,
+    LpgEntryResponse,
+    TtvcImportRequest,
+    TtvcImportResponse,
+    TtvcRawRow,
+    TtvcRowIssue,
+    TtvcValidatedRow,
+    TtvcValidateRequest,
+    TtvcValidateResponse,
+)
+
+
+class LpgTtvcValidationError(ValueError):
+    """Raised when an LPG entry or TTVC import violates domain validation rules."""
+
+
+MONTH_NAME_TO_NUM: Dict[str, int] = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+
+CATEGORY_HEADER_KEYS = ("category", "utility", "source", "type", "activity", "item")
+PERIOD_HEADER_KEYS = ("month", "period", "date", "year")
+QUANTITY_HEADER_KEYS = (
+    "quantity",
+    "qty",
+    "usage",
+    "consumption",
+    "kwh",
+    "m3",
+    "kg",
+    "liters",
+    "litres",
+    "amount",
+    "value",
+)
+
+
+def infer_scope(category: str, unit: str) -> str:
+    """Infer GHG scope from category and unit labels."""
+    combined = f"{category} {unit}".upper()
+    if any(
+        token in combined
+        for token in ("FUEL", "LPG", "DIESEL", "PETROL", "GENERATOR", "GAS")
+    ):
+        return "Scope 1"
+    if any(
+        token in combined
+        for token in ("ELECTRICITY", "KWH", "UTILITIES · ELECTRICITY", "GRID")
+    ):
+        return "Scope 2"
+    return "Scope 3"
+
+
+def normalize_period_string(raw_period: Optional[str]) -> Optional[str]:
+    """Normalize supported billing month formats to `YYYY-MM`, or return None if invalid."""
+    if raw_period is None:
+        return None
+    text = str(raw_period).strip()
+    if not text:
+        return None
+
+    # YYYY-MM or YYYY/MM or YYYY-MM-DD or YYYY/MM/DD
+    iso_match = re.match(r"^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?$", text)
+    if iso_match:
+        year = int(iso_match.group(1))
+        month = int(iso_match.group(2))
+        day = int(iso_match.group(3)) if iso_match.group(3) else 1
+        if 2000 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31:
+            return f"{year:04d}-{month:02d}"
+        return None
+
+    # "2025 Jul" or "2025 July"
+    ym_match = re.match(r"^(\d{4})\s+([A-Za-z]{3,9})$", text)
+    if ym_match:
+        year = int(ym_match.group(1))
+        month = MONTH_NAME_TO_NUM.get(ym_match.group(2)[:3].lower())
+        if month and 2000 <= year <= 2100:
+            return f"{year:04d}-{month:02d}"
+        return None
+
+    # "Jul 2025" or "July-2025"
+    my_match = re.match(r"^([A-Za-z]{3,9})[\s\-/]+(\d{4})$", text)
+    if my_match:
+        month = MONTH_NAME_TO_NUM.get(my_match.group(1)[:3].lower())
+        year = int(my_match.group(2))
+        if month and 2000 <= year <= 2100:
+            return f"{year:04d}-{month:02d}"
+        return None
+
+    return None
+
+
+def parse_numeric_value(raw: Optional[Union[float, int, str]]) -> Tuple[Optional[float], bool]:
+    """Parse a raw value into a finite float.
+
+    Returns (parsed_value, is_missing).
+    If the value is non-empty but unparseable, returns (None, False).
+    """
+    if raw is None:
+        return None, True
+    if isinstance(raw, bool):
+        return None, False
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        return (val, False) if math.isfinite(val) else (None, False)
+
+    text = str(raw).strip()
+    if not text:
+        return None, True
+    cleaned = text.replace(",", "")
+    try:
+        val = float(cleaned)
+        return (val, False) if math.isfinite(val) else (None, False)
+    except ValueError:
+        return None, False
+
+
+def detect_missing_flat_columns(headers: List[str]) -> List[str]:
+    """Check whether a flat CSV/XLSX header row is missing core required columns."""
+    if not headers:
+        return []
+    lowered = [h.strip().lower() for h in headers if h and h.strip()]
+    missing: List[str] = []
+    if not any(any(k in h for k in CATEGORY_HEADER_KEYS) for h in lowered):
+        missing.append("Category")
+    if not any(any(k in h for k in PERIOD_HEADER_KEYS) for h in lowered):
+        missing.append("Period / Billing Month")
+    if not any(any(k in h for k in QUANTITY_HEADER_KEYS) for h in lowered):
+        missing.append("Quantity / Value")
+    return missing
+
+
+@runtime_checkable
+class LpgTtvcRepositoryProtocol(Protocol):
+    """Contract for LPG cylinder and TTVC Excel import persistence."""
+
+    def create_lpg_entry(self, payload: LpgEntryCreate) -> LpgEntryResponse: ...
+
+    def list_lpg_entries(
+        self,
+        property_id: Optional[str] = None,
+        period: Optional[str] = None,
+    ) -> List[LpgEntryResponse]: ...
+
+    def validate_ttvc_rows(self, payload: TtvcValidateRequest) -> TtvcValidateResponse: ...
+
+    def import_ttvc_rows(self, payload: TtvcImportRequest) -> TtvcImportResponse: ...
+
+
+class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
+    """Process-local repository for LPG cylinder refills and TTVC workbook imports."""
+
+    def __init__(self) -> None:
+        self._lpg_entries: List[LpgEntryResponse] = []
+        self._imported_ttvc_rows: List[Tuple[str, TtvcValidatedRow]] = []
+        self._imported_fingerprints: Set[Tuple[str, str, str, str, float]] = set()
+        self._import_jobs: List[TtvcImportResponse] = []
+
+    # ------------------------------------------------------------------
+    # LPG Cylinder Entries
+    # ------------------------------------------------------------------
+
+    def create_lpg_entry(self, payload: LpgEntryCreate) -> LpgEntryResponse:
+        if not math.isfinite(payload.cylinder_size_kg) or payload.cylinder_size_kg <= 0:
+            raise LpgTtvcValidationError("cylinder_size_kg must be greater than zero.")
+        if payload.cylinder_size_kg > 5000:
+            raise LpgTtvcValidationError("cylinder_size_kg exceeds realistic cylinder size limits.")
+        if payload.cylinder_count <= 0:
+            raise LpgTtvcValidationError("cylinder_count must be an integer greater than zero.")
+        if payload.cost_lkr is not None:
+            if not math.isfinite(payload.cost_lkr) or payload.cost_lkr < 0:
+                raise LpgTtvcValidationError("cost_lkr cannot be negative.")
+
+        size_kg = round(float(payload.cylinder_size_kg), 4)
+        total_weight_kg = round(size_kg * int(payload.cylinder_count), 4)
+
+        entry = LpgEntryResponse(
+            id=str(uuid.uuid4()),
+            property_id=payload.property_id,
+            submission_id=payload.submission_id,
+            period=payload.period,
+            cylinder_size_kg=size_kg,
+            cylinder_count=int(payload.cylinder_count),
+            total_weight_kg=total_weight_kg,
+            unit="kg",
+            supplier=payload.supplier.strip() if payload.supplier else None,
+            cost_lkr=round(float(payload.cost_lkr), 2) if payload.cost_lkr is not None else None,
+            invoice_ref=payload.invoice_ref.strip() if payload.invoice_ref else None,
+            notes=payload.notes.strip() if payload.notes else None,
+            recorded_by=payload.recorded_by.strip() if payload.recorded_by else "Representative",
+            evidence=payload.evidence,
+            created_at=datetime.utcnow(),
+        )
+        self._lpg_entries.append(entry)
+        return entry
+
+    def list_lpg_entries(
+        self,
+        property_id: Optional[str] = None,
+        period: Optional[str] = None,
+    ) -> List[LpgEntryResponse]:
+        items = list(self._lpg_entries)
+        if property_id:
+            items = [e for e in items if e.property_id == property_id]
+        if period:
+            normalized = period.strip()[:7]
+            items = [e for e in items if e.period.isoformat().startswith(normalized)]
+        items.sort(key=lambda e: (e.period, e.created_at), reverse=True)
+        return items
+
+    # ------------------------------------------------------------------
+    # TTVC Excel Validation & Import
+    # ------------------------------------------------------------------
+
+    def validate_ttvc_rows(self, payload: TtvcValidateRequest) -> TtvcValidateResponse:
+        missing_columns = (
+            [] if payload.is_matrix_format else detect_missing_flat_columns(payload.headers)
+        )
+
+        seen_in_batch: Dict[Tuple[str, str, str, float], int] = {}
+        all_rows: List[TtvcValidatedRow] = []
+        valid_rows: List[TtvcValidatedRow] = []
+        invalid_rows: List[TtvcValidatedRow] = []
+
+        for raw in payload.rows:
+            validated = self._validate_single_row(
+                raw=raw,
+                property_id=payload.property_id,
+                missing_columns=missing_columns,
+                seen_in_batch=seen_in_batch,
+            )
+            all_rows.append(validated)
+            if validated.is_valid:
+                valid_rows.append(validated)
+            else:
+                invalid_rows.append(validated)
+
+        return TtvcValidateResponse(
+            property_id=payload.property_id,
+            file_name=payload.file_name,
+            total_rows=len(all_rows),
+            valid_count=len(valid_rows),
+            invalid_count=len(invalid_rows),
+            missing_columns=missing_columns,
+            valid_rows=valid_rows,
+            invalid_rows=invalid_rows,
+            all_rows=all_rows,
+        )
+
+    def import_ttvc_rows(self, payload: TtvcImportRequest) -> TtvcImportResponse:
+        validation = self.validate_ttvc_rows(
+            TtvcValidateRequest(
+                property_id=payload.property_id,
+                file_name=payload.file_name,
+                file_hash=payload.file_hash,
+                headers=payload.headers,
+                is_matrix_format=payload.is_matrix_format,
+                rows=payload.rows,
+            )
+        )
+
+        if not payload.skip_invalid and validation.invalid_count > 0:
+            raise LpgTtvcValidationError(
+                f"Import rejected: {validation.invalid_count} row(s) failed validation."
+            )
+
+        if validation.valid_count == 0:
+            raise LpgTtvcValidationError(
+                "No valid rows available to import. Please fix the flagged spreadsheet errors."
+            )
+
+        for row in validation.valid_rows:
+            if row.quantity is not None:
+                fp = (
+                    payload.property_id,
+                    row.period,
+                    row.category.lower(),
+                    (row.unit or "").lower(),
+                    round(row.quantity, 4),
+                )
+                self._imported_fingerprints.add(fp)
+            self._imported_ttvc_rows.append((payload.property_id, row))
+
+        error_summary: List[TtvcRowIssue] = []
+        for bad_row in validation.invalid_rows:
+            error_summary.extend(bad_row.errors)
+
+        job = TtvcImportResponse(
+            import_job_id=str(uuid.uuid4()),
+            property_id=payload.property_id,
+            file_name=payload.file_name,
+            file_hash=payload.file_hash,
+            status="completed",
+            rows_imported=validation.valid_count,
+            rows_skipped=validation.invalid_count,
+            imported_rows=validation.valid_rows,
+            skipped_rows=validation.invalid_rows,
+            error_summary=error_summary,
+            imported_by=payload.imported_by.strip() or "Representative",
+            completed_at=datetime.utcnow(),
+        )
+        self._import_jobs.append(job)
+        return job
+
+    def clear(self) -> None:
+        self._lpg_entries.clear()
+        self._imported_ttvc_rows.clear()
+        self._imported_fingerprints.clear()
+        self._import_jobs.clear()
+
+    # ------------------------------------------------------------------
+    # Row Validation Helper
+    # ------------------------------------------------------------------
+
+    def _validate_single_row(
+        self,
+        raw: TtvcRawRow,
+        property_id: str,
+        missing_columns: List[str],
+        seen_in_batch: Dict[Tuple[str, str, str, float], int],
+    ) -> TtvcValidatedRow:
+        issues: List[TtvcRowIssue] = []
+        row_num = raw.row_number
+
+        for col in missing_columns:
+            issues.append(
+                TtvcRowIssue(
+                    row_number=row_num,
+                    field=col.lower(),
+                    code="missing_column",
+                    message=f"Missing required column: {col}.",
+                )
+            )
+
+        category = (raw.category or "").strip()
+        if not category:
+            issues.append(
+                TtvcRowIssue(
+                    row_number=row_num,
+                    field="category",
+                    code="missing_required",
+                    message="Category is required.",
+                )
+            )
+
+        raw_period_text = (raw.period or "").strip()
+        normalized_period = normalize_period_string(raw_period_text)
+        if not normalized_period:
+            issues.append(
+                TtvcRowIssue(
+                    row_number=row_num,
+                    field="period",
+                    code="invalid_period",
+                    message=(
+                        f"Invalid billing month '{raw_period_text}' (expected YYYY-MM)."
+                        if raw_period_text
+                        else "Billing month / period is required."
+                    ),
+                )
+            )
+
+        parsed_qty, qty_missing = parse_numeric_value(raw.quantity)
+        if qty_missing:
+            issues.append(
+                TtvcRowIssue(
+                    row_number=row_num,
+                    field="quantity",
+                    code="missing_required",
+                    message="Quantity value is required.",
+                )
+            )
+        elif parsed_qty is None:
+            issues.append(
+                TtvcRowIssue(
+                    row_number=row_num,
+                    field="quantity",
+                    code="non_numeric",
+                    message=f"Quantity '{raw.quantity}' is not a valid number.",
+                )
+            )
+        elif parsed_qty < 0:
+            issues.append(
+                TtvcRowIssue(
+                    row_number=row_num,
+                    field="quantity",
+                    code="negative_value",
+                    message=f"Quantity cannot be negative ({parsed_qty}).",
+                )
+            )
+
+        parsed_cost, cost_missing = parse_numeric_value(raw.cost_lkr)
+        if not cost_missing:
+            if parsed_cost is None:
+                issues.append(
+                    TtvcRowIssue(
+                        row_number=row_num,
+                        field="cost_lkr",
+                        code="non_numeric",
+                        message=f"Cost '{raw.cost_lkr}' is not a valid number.",
+                    )
+                )
+            elif parsed_cost < 0:
+                issues.append(
+                    TtvcRowIssue(
+                        row_number=row_num,
+                        field="cost_lkr",
+                        code="negative_value",
+                        message=f"Cost (LKR) cannot be negative ({parsed_cost}).",
+                    )
+                )
+
+        unit = (raw.unit or "").strip() or None
+        prop = (raw.property or "").strip() or None
+
+        # Duplicate detection (only when core key fields are present and valid)
+        if normalized_period and category and parsed_qty is not None and parsed_qty >= 0:
+            rounded_qty = round(parsed_qty, 4)
+            batch_key = (
+                normalized_period,
+                category.lower(),
+                (unit or "").lower(),
+                rounded_qty,
+            )
+            if batch_key in seen_in_batch:
+                first_row = seen_in_batch[batch_key]
+                issues.append(
+                    TtvcRowIssue(
+                        row_number=row_num,
+                        field="row",
+                        code="duplicate_row",
+                        message=f"Duplicate entry matching row {first_row}.",
+                    )
+                )
+            else:
+                seen_in_batch[batch_key] = row_num
+
+            stored_fp = (
+                property_id,
+                normalized_period,
+                category.lower(),
+                (unit or "").lower(),
+                rounded_qty,
+            )
+            if stored_fp in self._imported_fingerprints:
+                issues.append(
+                    TtvcRowIssue(
+                        row_number=row_num,
+                        field="row",
+                        code="already_imported",
+                        message="This entry was already imported previously for this property.",
+                    )
+                )
+
+        scope = (
+            raw.scope.strip()
+            if raw.scope and raw.scope.strip() in ("Scope 1", "Scope 2", "Scope 3")
+            else infer_scope(category, unit or "")
+        )
+
+        if parsed_qty is not None:
+            formatted_qty = (
+                f"{int(parsed_qty):,}" if parsed_qty.is_integer() else f"{parsed_qty:,.2f}"
+            )
+            display_value = f"{formatted_qty} {unit}" if unit else formatted_qty
+        else:
+            display_value = str(raw.quantity).strip() if raw.quantity not in (None, "") else "—"
+
+        return TtvcValidatedRow(
+            row_number=row_num,
+            is_valid=len(issues) == 0,
+            period=normalized_period or raw_period_text or "—",
+            property=prop,
+            category=category or "—",
+            quantity=round(parsed_qty, 4) if parsed_qty is not None else None,
+            unit=unit,
+            cost_lkr=round(parsed_cost, 2) if parsed_cost is not None else None,
+            scope=scope,
+            display_value=display_value,
+            errors=issues,
+            raw_details=raw.raw_details,
+        )
+
+
+lpg_ttvc_store = InMemoryLpgTtvcRepository()

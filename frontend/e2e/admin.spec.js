@@ -76,7 +76,9 @@ test('reporting date uses the correct factor and stores the trace', async ({ pag
   await next.getByRole('button', { name: 'Save new version as draft' }).click()
   await page.getByRole('button', { name: `Approve ${code} version 2` }).click()
 
-  await page.getByRole('link', { name: 'Calculate emissions' }).click()
+  // Start with a fresh page after the factor approval/reload completes.
+  await page.goto('/factors?view=calculate')
+  await expect(page.getByRole('heading', { name: 'Emission calculator' })).toBeVisible()
   const calculation = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Test a calculation' }) })
   const amount = calculation.getByLabel('Activity value')
   await calculation.getByLabel('Activity unit').fill('MJ')
@@ -88,6 +90,7 @@ test('reporting date uses the correct factor and stores the trace', async ({ pag
   ]) {
     await calculation.getByLabel(/Reporting date/).fill(date)
     // Selecting a factor/date can trigger re-renders: fill required amount last.
+    await calculation.getByLabel('Activity unit').fill('MJ')
     await amount.fill('360')
     await expect(amount).toHaveValue('360')
     await expect.poll(() => calculation.locator('form').evaluate(f => f.checkValidity())).toBe(true)

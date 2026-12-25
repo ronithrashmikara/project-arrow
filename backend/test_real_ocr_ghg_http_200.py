@@ -1,4 +1,4 @@
-﻿"""Local-only real HTTP 200/404 OCR GHG integration.
+"""Local-only real HTTP 200/404 OCR GHG integration.
 
 Uses real Supabase authentication and PostgreSQL RLS.
 Temporary synthetic evidence is deleted in finally.
@@ -72,11 +72,19 @@ old_preview = os.environ.get("ARROW_OCR_GHG_PREVIEW_ENABLED")
 try:
     with conn.cursor() as cur:
         cur.execute("""
-            SELECT current_database(), inet_server_addr()::text
+            SELECT current_database(), host(inet_server_addr())
         """)
         database, address = cur.fetchone()
 
-        if database != DB or address not in ("127.0.0.1", "::1"):
+        configured = conn.get_dsn_parameters()
+        if (
+            database != DB
+            or configured.get("host") != "127.0.0.1"
+            or configured.get("port") != "5432"
+            or address not in (
+                "127.0.0.1", "::1", "::ffff:127.0.0.1", None
+            )
+        ):
             raise RuntimeError("STOP: Not the expected local test DB")
 
         cur.execute("""

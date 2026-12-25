@@ -1,0 +1,3732 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Project Arrow \u2014 Data Capture & Partner API",
+    "description": "**Project Arrow** provides Digital Measurement, Reporting & Verification (MRV) data capture\nand integration APIs for Sri Lankan tourist accommodation properties.\n\n### Core Modules\n- **OCR & Bills (`/api/v1/ocr/*`):** Utility bill extraction (CEB/LECO, NWSDB, LPG/Fuel) with mandatory Human-in-the-Loop (HITL) verification before entering confirmed ledgers.\n- **Water Meters (`/api/v1/water/*`):** Meter registration, monthly dial readings, and dial-rollover consumption calculation (`m\u00b3`).\n- **Scope 3 (`/api/v1/scope3/*`):** Food purchases (30 Sri Lankan hospitality categories), waste haulage, outsourced laundry, and guest transport capture.\n- **LPG & TTVC (`/api/v1/lpg/*`, `/api/v1/ttvc/*`):** LPG cylinder refill entries and row-validated TTVC Excel/CSV workbook imports.\n- **Partner API (`/api/v1/partner/*`):** Read-only cross-module property summaries for external partners and auditors.\n\n### Authentication Model\n- **Partner API (`/api/v1/partner/*`):** Requires an API key passed in the `X-API-Key` HTTP header (configured via `PARTNER_API_KEY`). Missing or invalid keys return `401 Unauthorized`.\n- **Internal Portal APIs (`/api/v1/ocr/*`, `/water/*`, `/scope3/*`, `/lpg/*`, `/ttvc/*`):** Protected by deployment-level gateway/CORS controls for the Representative Portal.\n\n### Response & Validation Conventions\n- Billing periods use ISO-8601 month strings (`YYYY-MM`) or month-start dates (`YYYY-MM-01`).\n- Supporting evidence attachments carry SHA-256 hex digests (`file_hash`) for audit traceability.\n- Domain validation errors return `422 Unprocessable Entity` with descriptive `detail` messages.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Service health and readiness check",
+        "description": "Readiness and liveness probe for the OCR microservice.",
+        "operationId": "health_check_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Health Check Api V1 Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ocr/extract": {
+      "post": {
+        "tags": [
+          "OCR & Bills"
+        ],
+        "summary": "Extract text & fields from a bill image",
+        "description": "Uploads a bill image, performs quality checks, dual OCR (PaddleOCR + TrOCR), and parses domain fields into a PENDING_REVIEW draft.",
+        "operationId": "extract_bill_api_v1_ocr_extract_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_extract_bill_api_v1_ocr_extract_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftExtractionResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ocr/drafts/{draft_id}": {
+      "get": {
+        "tags": [
+          "OCR & Bills"
+        ],
+        "summary": "Get pending extraction draft",
+        "description": "Retrieve an existing OCR draft for frontend review and confirmation.",
+        "operationId": "get_draft_api_v1_ocr_drafts__draft_id__get",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftExtractionResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ocr/confirm/{draft_id}": {
+      "post": {
+        "tags": [
+          "OCR & Bills"
+        ],
+        "summary": "Confirm or amend an OCR draft",
+        "description": "Enforces human-in-the-loop verification. Requires reviewer_id and field confirmation to transition status to CONFIRMED.",
+        "operationId": "confirm_draft_api_v1_ocr_confirm__draft_id__post",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HumanConfirmationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HumanConfirmationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/water/meters": {
+      "get": {
+        "tags": [
+          "Water Meters"
+        ],
+        "summary": "List registered water meters",
+        "operationId": "list_water_meters_api_v1_water_meters_get",
+        "parameters": [
+          {
+            "name": "property_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by property ID.",
+              "title": "Property Id"
+            },
+            "description": "Filter by property ID."
+          },
+          {
+            "name": "active_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Return only active meters.",
+              "default": false,
+              "title": "Active Only"
+            },
+            "description": "Return only active meters."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WaterMeterResponse"
+                  },
+                  "title": "Response List Water Meters Api V1 Water Meters Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Water Meters"
+        ],
+        "summary": "Register a new water meter",
+        "operationId": "create_water_meter_api_v1_water_meters_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaterMeterCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaterMeterResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/water/meters/{meter_id}": {
+      "patch": {
+        "tags": [
+          "Water Meters"
+        ],
+        "summary": "Update a water meter (e.g. active toggle or max_reading)",
+        "operationId": "update_water_meter_api_v1_water_meters__meter_id__patch",
+        "parameters": [
+          {
+            "name": "meter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Meter Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaterMeterUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaterMeterResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/water/readings": {
+      "get": {
+        "tags": [
+          "Water Meters"
+        ],
+        "summary": "List water meter reading history",
+        "operationId": "list_water_readings_api_v1_water_readings_get",
+        "parameters": [
+          {
+            "name": "property_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by property ID.",
+              "title": "Property Id"
+            },
+            "description": "Filter by property ID."
+          },
+          {
+            "name": "meter_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by meter ID.",
+              "title": "Meter Id"
+            },
+            "description": "Filter by meter ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WaterReadingResponse"
+                  },
+                  "title": "Response List Water Readings Api V1 Water Readings Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Water Meters"
+        ],
+        "summary": "Record a monthly water meter reading (with rollover calculation)",
+        "operationId": "create_water_reading_api_v1_water_readings_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaterReadingCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaterReadingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scope3/food-categories": {
+      "get": {
+        "tags": [
+          "Scope 3"
+        ],
+        "summary": "List Sri Lankan hotel food purchase categories",
+        "operationId": "list_food_categories_api_v1_scope3_food_categories_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FoodCategoryItem"
+                  },
+                  "type": "array",
+                  "title": "Response List Food Categories Api V1 Scope3 Food Categories Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scope3/entries": {
+      "get": {
+        "tags": [
+          "Scope 3"
+        ],
+        "summary": "List Scope 3 activity entries",
+        "operationId": "list_scope3_entries_api_v1_scope3_entries_get",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Scope3Category"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by category (food, waste, laundry, transport).",
+              "title": "Category"
+            },
+            "description": "Filter by category (food, waste, laundry, transport)."
+          },
+          {
+            "name": "property_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by property ID.",
+              "title": "Property Id"
+            },
+            "description": "Filter by property ID."
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by billing month (YYYY-MM or YYYY-MM-01).",
+              "title": "Period"
+            },
+            "description": "Filter by billing month (YYYY-MM or YYYY-MM-01)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Scope3EntryResponse"
+                  },
+                  "title": "Response List Scope3 Entries Api V1 Scope3 Entries Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Scope 3"
+        ],
+        "summary": "Record a Scope 3 activity entry",
+        "operationId": "create_scope3_entry_api_v1_scope3_entries_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Scope3EntryCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Scope3EntryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lpg/entries": {
+      "get": {
+        "tags": [
+          "LPG & TTVC"
+        ],
+        "summary": "List LPG cylinder refill entries",
+        "description": "List recorded LPG cylinder entries, newest first.",
+        "operationId": "list_lpg_entries_api_v1_lpg_entries_get",
+        "parameters": [
+          {
+            "name": "property_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by property ID.",
+              "title": "Property Id"
+            },
+            "description": "Filter by property ID."
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by billing month (YYYY-MM).",
+              "title": "Period"
+            },
+            "description": "Filter by billing month (YYYY-MM)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LpgEntryResponse"
+                  },
+                  "title": "Response List Lpg Entries Api V1 Lpg Entries Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "LPG & TTVC"
+        ],
+        "summary": "Record an LPG cylinder refill entry",
+        "description": "Validate and record a new LPG cylinder refill entry.",
+        "operationId": "create_lpg_entry_api_v1_lpg_entries_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LpgEntryCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LpgEntryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ttvc/validate": {
+      "post": {
+        "tags": [
+          "LPG & TTVC"
+        ],
+        "summary": "Validate parsed TTVC workbook rows",
+        "description": "Validate parsed TTVC workbook rows and return valid vs. invalid row breakdown.",
+        "operationId": "validate_ttvc_import_api_v1_ttvc_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TtvcValidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TtvcValidateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ttvc/import": {
+      "post": {
+        "tags": [
+          "LPG & TTVC"
+        ],
+        "summary": "Commit validated TTVC workbook rows",
+        "description": "Validate and persist accepted TTVC workbook rows.",
+        "operationId": "commit_ttvc_import_api_v1_ttvc_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TtvcImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TtvcImportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/partner/status": {
+      "get": {
+        "tags": [
+          "Partner API"
+        ],
+        "summary": "Get Partner API service status & capabilities",
+        "description": "Returns operational readiness, API version, database/contract schema version, and supported Project Arrow capture modules. Requires a valid `X-API-Key` header.",
+        "operationId": "get_partner_status_api_v1_partner_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid `X-API-Key` header."
+          }
+        },
+        "security": [
+          {
+            "PartnerApiKey": []
+          }
+        ]
+      }
+    },
+    "/api/v1/partner/properties/{property_id}/summary": {
+      "get": {
+        "tags": [
+          "Partner API"
+        ],
+        "summary": "Get aggregated read-only sustainability summary for a property",
+        "description": "Aggregates read-only sustainability capture totals across Water Meters, Scope 3 (food, waste, laundry, guest transport), LPG Cylinder refills, and TTVC Excel imports for a given `property_id`, optionally filtered by billing month (`YYYY-MM`).",
+        "operationId": "get_partner_property_summary_api_v1_partner_properties__property_id__summary_get",
+        "security": [
+          {
+            "PartnerApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "property_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Property Id"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional billing month filter in `YYYY-MM` or `YYYY-MM-01` format.",
+              "examples": [
+                "2026-10"
+              ],
+              "title": "Period"
+            },
+            "description": "Optional billing month filter in `YYYY-MM` or `YYYY-MM-01` format."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerPropertySummaryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid `X-API-Key` header."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Service root metadata",
+        "description": "Returns high-level service identification, version, and interactive documentation links.",
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Body_extract_bill_api_v1_ocr_extract_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "Utility bill image (JPEG, PNG, WebP, etc.)"
+          },
+          "bill_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bill Type",
+            "description": "Optional bill type hint (e.g. electricity, water, lpg, fuel)"
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Type",
+            "description": "Optional document type hint (e.g. electricity_bill, water_bill, lpg_receipt, generator_fuel)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_extract_bill_api_v1_ocr_extract_post"
+      },
+      "BoundingBox": {
+        "properties": {
+          "x_min": {
+            "type": "number",
+            "title": "X Min",
+            "description": "Top-left X coordinate (pixels or normalized 0.0-1.0)"
+          },
+          "y_min": {
+            "type": "number",
+            "title": "Y Min",
+            "description": "Top-left Y coordinate (pixels or normalized 0.0-1.0)"
+          },
+          "x_max": {
+            "type": "number",
+            "title": "X Max",
+            "description": "Bottom-right X coordinate (pixels or normalized 0.0-1.0)"
+          },
+          "y_max": {
+            "type": "number",
+            "title": "Y Max",
+            "description": "Bottom-right Y coordinate (pixels or normalized 0.0-1.0)"
+          },
+          "polygon": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polygon",
+            "description": "Optional 4-point polygon [[x1, y1], [x2, y2], [x3, y3], [x4, y4]] for skewed text."
+          }
+        },
+        "type": "object",
+        "required": [
+          "x_min",
+          "y_min",
+          "x_max",
+          "y_max"
+        ],
+        "title": "BoundingBox",
+        "description": "Bounding box coordinates for detected text regions."
+      },
+      "CharacterConfidence": {
+        "properties": {
+          "char": {
+            "type": "string",
+            "title": "Char",
+            "description": "Individual character or digit."
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "description": "Confidence score between 0.0 and 1.0."
+          },
+          "is_low_confidence": {
+            "type": "boolean",
+            "title": "Is Low Confidence",
+            "description": "Flagged true if confidence falls below low confidence threshold.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "char",
+          "confidence"
+        ],
+        "title": "CharacterConfidence",
+        "description": "Character or digit level confidence for highlighting doubtful digits in the UI."
+      },
+      "ConfirmationAction": {
+        "type": "string",
+        "enum": [
+          "approved",
+          "amended",
+          "rejected"
+        ],
+        "title": "ConfirmationAction",
+        "description": "Action taken by the human reviewer during confirmation."
+      },
+      "ConfirmedFieldUpdate": {
+        "properties": {
+          "confirmed_value": {
+            "title": "Confirmed Value",
+            "description": "Final confirmed value after human verification."
+          },
+          "is_amended": {
+            "type": "boolean",
+            "title": "Is Amended",
+            "description": "True if the user edited or corrected the OCR suggested value.",
+            "default": false
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes",
+            "description": "Optional note or explanation for the correction."
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirmed_value"
+        ],
+        "title": "ConfirmedFieldUpdate",
+        "description": "Human correction or confirmation for a single extracted field."
+      },
+      "DocumentType": {
+        "type": "string",
+        "enum": [
+          "electricity_bill",
+          "lpg_receipt",
+          "generator_fuel",
+          "water_bill",
+          "meter_reading",
+          "general_expense"
+        ],
+        "title": "DocumentType",
+        "description": "Recognized bill and receipt categories for Project Arrow."
+      },
+      "DraftExtractionResult": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "title": "Document Id",
+            "description": "Unique document / bill identifier or SHA-256 hash."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExtractionStatus",
+            "description": "Current extraction status.",
+            "default": "pending_review"
+          },
+          "document_type": {
+            "$ref": "#/components/schemas/DocumentType",
+            "description": "Detected or provided bill type.",
+            "default": "electricity_bill"
+          },
+          "overall_confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Overall Confidence",
+            "description": "Aggregated confidence score across all extracted fields."
+          },
+          "fields": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExtractedField"
+            },
+            "type": "object",
+            "title": "Fields",
+            "description": "Dictionary of extracted fields keyed by field name."
+          },
+          "raw_full_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Full Text",
+            "description": "Full raw OCR text transcript."
+          },
+          "requires_human_confirmation": {
+            "type": "boolean",
+            "title": "Requires Human Confirmation",
+            "description": "True if any required field is low confidence or by policy (all bills require confirmation).",
+            "default": true
+          },
+          "low_confidence_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Low Confidence Fields",
+            "description": "List of field names that fell below the confidence threshold."
+          },
+          "quality_assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageQualityAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "overall_confidence"
+        ],
+        "title": "DraftExtractionResult",
+        "description": "Draft extraction response returned to R3 Representative for review.\n\nNo unconfirmed OCR value enters the reporting database."
+      },
+      "ExtractedField": {
+        "properties": {
+          "field_name": {
+            "type": "string",
+            "title": "Field Name",
+            "description": "Standardized field name, e.g. 'units_consumed', 'amount'"
+          },
+          "raw_text": {
+            "type": "string",
+            "title": "Raw Text",
+            "description": "Raw string read by the OCR engine."
+          },
+          "normalized_value": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Value",
+            "description": "Parsed numerical or date value (e.g. 1250.50 float, YYYY-MM-DD date)."
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit",
+            "description": "Physical unit if applicable (e.g. 'kWh', 'kg', 'L', 'LKR')."
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "description": "Overall confidence score for this field."
+          },
+          "is_low_confidence": {
+            "type": "boolean",
+            "title": "Is Low Confidence",
+            "description": "True if field confidence is below threshold; requires human confirmation.",
+            "default": false
+          },
+          "needs_review": {
+            "type": "boolean",
+            "title": "Needs Review",
+            "description": "Flag indicating human review needed (alias/synonym for is_low_confidence).",
+            "default": false
+          },
+          "is_handwritten": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Handwritten",
+            "description": "Whether this field was recognized as handwritten (e.g., via TrOCR)."
+          },
+          "engine": {
+            "type": "string",
+            "title": "Engine",
+            "description": "Engine responsible (paddleocr, trocr, or ensemble).",
+            "default": "ensemble"
+          },
+          "bounding_box": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoundingBox"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "char_confidences": {
+            "items": {
+              "$ref": "#/components/schemas/CharacterConfidence"
+            },
+            "type": "array",
+            "title": "Char Confidences",
+            "description": "Per-digit confidence breakdown to highlight dubious digits in UI."
+          }
+        },
+        "type": "object",
+        "required": [
+          "field_name",
+          "raw_text",
+          "confidence"
+        ],
+        "title": "ExtractedField",
+        "description": "A semantic field extracted from the bill (e.g. units_consumed, total_amount)."
+      },
+      "ExtractionStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "draft",
+          "pending_review",
+          "flagged_for_review",
+          "confirmed",
+          "rejected",
+          "failed"
+        ],
+        "title": "ExtractionStatus",
+        "description": "Lifecycle status of an OCR extraction job."
+      },
+      "FoodCategoryItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "default_factor_kg_co2e": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Default Factor Kg Co2E"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "default_factor_kg_co2e"
+        ],
+        "title": "FoodCategoryItem",
+        "description": "Reference food category item matching `food_categories`."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HumanConfirmationRequest": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "title": "Document Id",
+            "description": "ID of the draft extraction being confirmed."
+          },
+          "action": {
+            "$ref": "#/components/schemas/ConfirmationAction",
+            "description": "Confirmation action (approved, amended, rejected).",
+            "default": "approved"
+          },
+          "confirmed_fields": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ConfirmedFieldUpdate"
+            },
+            "type": "object",
+            "title": "Confirmed Fields",
+            "description": "Key-value mapping of field names to confirmed values."
+          },
+          "reviewer_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Id",
+            "description": "User ID of the representative / verifier who confirmed the values."
+          },
+          "rejection_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Reason",
+            "description": "Reason if the bill was rejected (e.g. unreadable, duplicate)."
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "confirmed_fields"
+        ],
+        "title": "HumanConfirmationRequest",
+        "description": "Payload sent by the front-office staff (R3) to confirm or correct draft OCR values."
+      },
+      "HumanConfirmationResponse": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExtractionStatus"
+          },
+          "is_verified": {
+            "type": "boolean",
+            "title": "Is Verified",
+            "description": "Indicates the values are confirmed and safe for GHG Protocol calculations."
+          },
+          "verified_fields": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Verified Fields",
+            "description": "Final sanitized field values accepted into the reporting pipeline."
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By"
+          },
+          "confirmed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Confirmed At"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": "Draft successfully confirmed and marked as verified."
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "status",
+          "is_verified",
+          "verified_fields",
+          "confirmed_at"
+        ],
+        "title": "HumanConfirmationResponse",
+        "description": "Response returned once human confirmation is successfully committed."
+      },
+      "ImageQualityAssessment": {
+        "properties": {
+          "is_blurry": {
+            "type": "boolean",
+            "title": "Is Blurry",
+            "default": false
+          },
+          "blur_score": {
+            "type": "number",
+            "title": "Blur Score",
+            "description": "Laplacian variance score",
+            "default": 0.0
+          },
+          "has_glare": {
+            "type": "boolean",
+            "title": "Has Glare",
+            "default": false
+          },
+          "skew_angle": {
+            "type": "number",
+            "title": "Skew Angle",
+            "description": "Detected rotation skew angle in degrees",
+            "default": 0.0
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "title": "ImageQualityAssessment",
+        "description": "Assessment results from image preprocessing."
+      },
+      "LpgEntryCreate": {
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Property Id"
+          },
+          "submission_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submission Id"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "title": "Period",
+            "description": "Billing month date (YYYY-MM-01)."
+          },
+          "cylinder_size_kg": {
+            "type": "number",
+            "title": "Cylinder Size Kg",
+            "description": "Weight per cylinder in kg (e.g. 12.5, 37.5, 5)."
+          },
+          "cylinder_count": {
+            "type": "integer",
+            "title": "Cylinder Count",
+            "description": "Positive integer count of cylinders."
+          },
+          "supplier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier"
+          },
+          "cost_lkr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Lkr",
+            "description": "Optional total cost in LKR (>= 0)."
+          },
+          "invoice_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Ref"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By",
+            "default": "Representative"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LpgEvidenceAttachment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "property_id",
+          "period",
+          "cylinder_size_kg",
+          "cylinder_count"
+        ],
+        "title": "LpgEntryCreate",
+        "description": "Request payload to record an LPG cylinder refill entry."
+      },
+      "LpgEntryResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "property_id": {
+            "type": "string",
+            "title": "Property Id"
+          },
+          "submission_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submission Id"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "title": "Period"
+          },
+          "cylinder_size_kg": {
+            "type": "number",
+            "title": "Cylinder Size Kg"
+          },
+          "cylinder_count": {
+            "type": "integer",
+            "title": "Cylinder Count"
+          },
+          "total_weight_kg": {
+            "type": "number",
+            "title": "Total Weight Kg"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": "kg"
+          },
+          "supplier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier"
+          },
+          "cost_lkr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Lkr"
+          },
+          "invoice_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Ref"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LpgEvidenceAttachment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "property_id",
+          "period",
+          "cylinder_size_kg",
+          "cylinder_count",
+          "total_weight_kg"
+        ],
+        "title": "LpgEntryResponse",
+        "description": "Persisted LPG cylinder entry returned by the API."
+      },
+      "LpgEvidenceAttachment": {
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "File Name"
+          },
+          "file_hash": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "File Hash"
+          },
+          "file_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Url"
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "file_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Size Bytes"
+          },
+          "uploaded_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded By"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Uploaded At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_name",
+          "file_hash"
+        ],
+        "title": "LpgEvidenceAttachment",
+        "description": "Optional receipt/invoice photo metadata aligned with `evidence`."
+      },
+      "PartnerLpgTtvcSummary": {
+        "properties": {
+          "lpg_entries_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Lpg Entries Count"
+          },
+          "total_lpg_cylinders": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Lpg Cylinders"
+          },
+          "total_lpg_weight_kg": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Total Lpg Weight Kg"
+          },
+          "total_lpg_cost_lkr": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Total Lpg Cost Lkr"
+          },
+          "ttvc_imported_rows_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Ttvc Imported Rows Count"
+          },
+          "ttvc_import_jobs_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Ttvc Import Jobs Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lpg_entries_count",
+          "total_lpg_cylinders",
+          "total_lpg_weight_kg",
+          "total_lpg_cost_lkr",
+          "ttvc_imported_rows_count",
+          "ttvc_import_jobs_count"
+        ],
+        "title": "PartnerLpgTtvcSummary",
+        "description": "Aggregated read-only LPG cylinder and TTVC workbook import metrics."
+      },
+      "PartnerPropertySummaryResponse": {
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "title": "Property Id"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period",
+            "description": "Applied billing month filter (YYYY-MM), or null if all periods included."
+          },
+          "schema_version": {
+            "type": "string",
+            "title": "Schema Version",
+            "default": "2026.1"
+          },
+          "total_records_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Records Count"
+          },
+          "water": {
+            "$ref": "#/components/schemas/PartnerWaterSummary"
+          },
+          "scope3": {
+            "$ref": "#/components/schemas/PartnerScope3Summary"
+          },
+          "lpg_ttvc": {
+            "$ref": "#/components/schemas/PartnerLpgTtvcSummary"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "property_id",
+          "total_records_count",
+          "water",
+          "scope3",
+          "lpg_ttvc"
+        ],
+        "title": "PartnerPropertySummaryResponse",
+        "description": "Cross-module read-only sustainability data summary for a property."
+      },
+      "PartnerScope3Summary": {
+        "properties": {
+          "entries_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Entries Count"
+          },
+          "counts_by_category": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts By Category"
+          },
+          "total_food_kg": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Total Food Kg"
+          },
+          "total_waste_kg": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Total Waste Kg"
+          },
+          "total_laundry_kg": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Total Laundry Kg"
+          },
+          "total_transport_km": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Total Transport Km"
+          },
+          "estimated_food_co2e_kg": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Estimated Food Co2E Kg"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entries_count",
+          "total_food_kg",
+          "total_waste_kg",
+          "total_laundry_kg",
+          "total_transport_km",
+          "estimated_food_co2e_kg"
+        ],
+        "title": "PartnerScope3Summary",
+        "description": "Aggregated read-only Scope 3 activity metrics for a property."
+      },
+      "PartnerStatusResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "examples": [
+              "operational"
+            ]
+          },
+          "service": {
+            "type": "string",
+            "title": "Service",
+            "examples": [
+              "arrow-ocr-service"
+            ]
+          },
+          "api_version": {
+            "type": "string",
+            "title": "Api Version",
+            "examples": [
+              "0.1.0"
+            ]
+          },
+          "schema_version": {
+            "type": "string",
+            "title": "Schema Version",
+            "examples": [
+              "2026.1"
+            ]
+          },
+          "auth_scheme": {
+            "type": "string",
+            "title": "Auth Scheme",
+            "default": "X-API-Key"
+          },
+          "supported_modules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Supported Modules"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "service",
+          "api_version",
+          "schema_version"
+        ],
+        "title": "PartnerStatusResponse",
+        "description": "Operational status and capability metadata for partner integrations."
+      },
+      "PartnerWaterSummary": {
+        "properties": {
+          "registered_meters_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Registered Meters Count"
+          },
+          "active_meters_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Meters Count"
+          },
+          "readings_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Readings Count"
+          },
+          "total_volume_m3": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Total Volume M3"
+          },
+          "rollover_readings_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Rollover Readings Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "registered_meters_count",
+          "active_meters_count",
+          "readings_count",
+          "total_volume_m3",
+          "rollover_readings_count"
+        ],
+        "title": "PartnerWaterSummary",
+        "description": "Aggregated read-only water meter metrics for a property."
+      },
+      "Scope3Category": {
+        "type": "string",
+        "enum": [
+          "food",
+          "waste",
+          "laundry",
+          "transport"
+        ],
+        "title": "Scope3Category",
+        "description": "Supported Scope 3 capture categories."
+      },
+      "Scope3EntryCreate": {
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Property Id"
+          },
+          "submission_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submission Id"
+          },
+          "category": {
+            "$ref": "#/components/schemas/Scope3Category"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "title": "Period",
+            "description": "Billing month date (YYYY-MM-01)."
+          },
+          "food_category_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Food Category Id"
+          },
+          "quantity_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Kg"
+          },
+          "supplier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier"
+          },
+          "cost_lkr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Lkr"
+          },
+          "waste_stream": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WasteStream"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disposal_route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WasteDisposalRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weight_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Kg"
+          },
+          "contractor_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contractor Name"
+          },
+          "linen_weight_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linen Weight Kg"
+          },
+          "vendor_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Name"
+          },
+          "transport_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransportType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vehicle_fuel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VehicleFuel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "distance_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Km"
+          },
+          "passenger_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passenger Count"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By",
+            "default": "Representative"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scope3EvidenceAttachment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "property_id",
+          "category",
+          "period"
+        ],
+        "title": "Scope3EntryCreate",
+        "description": "Request payload to create a Scope 3 activity entry."
+      },
+      "Scope3EntryResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "property_id": {
+            "type": "string",
+            "title": "Property Id"
+          },
+          "submission_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submission Id"
+          },
+          "category": {
+            "$ref": "#/components/schemas/Scope3Category"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "title": "Period"
+          },
+          "quantity": {
+            "type": "number",
+            "title": "Quantity"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "display_label": {
+            "type": "string",
+            "title": "Display Label"
+          },
+          "sub_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sub Label"
+          },
+          "estimated_co2e_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Co2E Kg"
+          },
+          "food_category_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Food Category Id"
+          },
+          "food_category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Food Category Name"
+          },
+          "supplier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier"
+          },
+          "cost_lkr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Lkr"
+          },
+          "waste_stream": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WasteStream"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disposal_route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WasteDisposalRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contractor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contractor Name"
+          },
+          "vendor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Name"
+          },
+          "transport_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransportType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vehicle_fuel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VehicleFuel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "passenger_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passenger Count"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scope3EvidenceAttachment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "property_id",
+          "category",
+          "period",
+          "quantity",
+          "unit",
+          "display_label"
+        ],
+        "title": "Scope3EntryResponse",
+        "description": "Persisted Scope 3 entry returned by the API."
+      },
+      "Scope3EvidenceAttachment": {
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "File Name"
+          },
+          "file_hash": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "File Hash"
+          },
+          "file_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Url"
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "file_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Size Bytes"
+          },
+          "uploaded_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded By"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Uploaded At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_name",
+          "file_hash"
+        ],
+        "title": "Scope3EvidenceAttachment",
+        "description": "Optional receipt/invoice photo metadata aligned with `evidence`."
+      },
+      "TransportType": {
+        "type": "string",
+        "enum": [
+          "airport_transfer",
+          "safari_jeep",
+          "tour_van",
+          "boat",
+          "tuk_tuk",
+          "shuttle_bus",
+          "other"
+        ],
+        "title": "TransportType",
+        "description": "Hospitality guest transport modes."
+      },
+      "TtvcImportRequest": {
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Property Id"
+          },
+          "file_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "File Name"
+          },
+          "file_hash": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Hash"
+          },
+          "imported_by": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Imported By",
+            "default": "Representative"
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headers"
+          },
+          "is_matrix_format": {
+            "type": "boolean",
+            "title": "Is Matrix Format",
+            "default": false
+          },
+          "skip_invalid": {
+            "type": "boolean",
+            "title": "Skip Invalid",
+            "default": true
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/TtvcRawRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "property_id",
+          "file_name"
+        ],
+        "title": "TtvcImportRequest",
+        "description": "Payload to commit validated TTVC rows."
+      },
+      "TtvcImportResponse": {
+        "properties": {
+          "import_job_id": {
+            "type": "string",
+            "title": "Import Job Id"
+          },
+          "property_id": {
+            "type": "string",
+            "title": "Property Id"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "file_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Hash"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "rows_imported": {
+            "type": "integer",
+            "title": "Rows Imported"
+          },
+          "rows_skipped": {
+            "type": "integer",
+            "title": "Rows Skipped"
+          },
+          "imported_rows": {
+            "items": {
+              "$ref": "#/components/schemas/TtvcValidatedRow"
+            },
+            "type": "array",
+            "title": "Imported Rows"
+          },
+          "skipped_rows": {
+            "items": {
+              "$ref": "#/components/schemas/TtvcValidatedRow"
+            },
+            "type": "array",
+            "title": "Skipped Rows"
+          },
+          "error_summary": {
+            "items": {
+              "$ref": "#/components/schemas/TtvcRowIssue"
+            },
+            "type": "array",
+            "title": "Error Summary"
+          },
+          "imported_by": {
+            "type": "string",
+            "title": "Imported By"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Completed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "import_job_id",
+          "property_id",
+          "file_name",
+          "status",
+          "rows_imported",
+          "rows_skipped",
+          "imported_rows",
+          "skipped_rows",
+          "error_summary",
+          "imported_by"
+        ],
+        "title": "TtvcImportResponse",
+        "description": "Import job outcome returned by POST /api/v1/ttvc/import."
+      },
+      "TtvcRawRow": {
+        "properties": {
+          "row_number": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Row Number",
+            "description": "1-based row number in the uploaded sheet."
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "property": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "cost_lkr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Lkr"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "raw_details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Raw Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "row_number"
+        ],
+        "title": "TtvcRawRow",
+        "description": "Single parsed row submitted for TTVC validation or import."
+      },
+      "TtvcRowIssue": {
+        "properties": {
+          "row_number": {
+            "type": "integer",
+            "title": "Row Number"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "row_number",
+          "field",
+          "code",
+          "message"
+        ],
+        "title": "TtvcRowIssue",
+        "description": "Specific validation error tied to a row number and field."
+      },
+      "TtvcValidateRequest": {
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Property Id"
+          },
+          "file_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "File Name"
+          },
+          "file_hash": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Hash"
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headers"
+          },
+          "is_matrix_format": {
+            "type": "boolean",
+            "title": "Is Matrix Format",
+            "default": false
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/TtvcRawRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "property_id",
+          "file_name"
+        ],
+        "title": "TtvcValidateRequest",
+        "description": "Payload to validate parsed TTVC workbook rows before importing."
+      },
+      "TtvcValidateResponse": {
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "title": "Property Id"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "total_rows": {
+            "type": "integer",
+            "title": "Total Rows"
+          },
+          "valid_count": {
+            "type": "integer",
+            "title": "Valid Count"
+          },
+          "invalid_count": {
+            "type": "integer",
+            "title": "Invalid Count"
+          },
+          "missing_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Columns"
+          },
+          "valid_rows": {
+            "items": {
+              "$ref": "#/components/schemas/TtvcValidatedRow"
+            },
+            "type": "array",
+            "title": "Valid Rows"
+          },
+          "invalid_rows": {
+            "items": {
+              "$ref": "#/components/schemas/TtvcValidatedRow"
+            },
+            "type": "array",
+            "title": "Invalid Rows"
+          },
+          "all_rows": {
+            "items": {
+              "$ref": "#/components/schemas/TtvcValidatedRow"
+            },
+            "type": "array",
+            "title": "All Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "property_id",
+          "file_name",
+          "total_rows",
+          "valid_count",
+          "invalid_count",
+          "valid_rows",
+          "invalid_rows",
+          "all_rows"
+        ],
+        "title": "TtvcValidateResponse",
+        "description": "Validation breakdown returned by POST /api/v1/ttvc/validate."
+      },
+      "TtvcValidatedRow": {
+        "properties": {
+          "row_number": {
+            "type": "integer",
+            "title": "Row Number"
+          },
+          "is_valid": {
+            "type": "boolean",
+            "title": "Is Valid"
+          },
+          "period": {
+            "type": "string",
+            "title": "Period"
+          },
+          "property": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "cost_lkr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Lkr"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "display_value": {
+            "type": "string",
+            "title": "Display Value"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/TtvcRowIssue"
+            },
+            "type": "array",
+            "title": "Errors"
+          },
+          "raw_details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Raw Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "row_number",
+          "is_valid",
+          "period",
+          "category",
+          "scope",
+          "display_value"
+        ],
+        "title": "TtvcValidatedRow",
+        "description": "Row enriched with validation status, normalized fields, and any issues."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VehicleFuel": {
+        "type": "string",
+        "enum": [
+          "petrol",
+          "diesel",
+          "hybrid",
+          "ev"
+        ],
+        "title": "VehicleFuel",
+        "description": "Vehicle powertrain / fuel types for guest transport."
+      },
+      "WasteDisposalRoute": {
+        "type": "string",
+        "enum": [
+          "composting",
+          "biogas",
+          "recycling",
+          "reuse_donation",
+          "municipal_landfill",
+          "incineration",
+          "licensed_contractor",
+          "other"
+        ],
+        "title": "WasteDisposalRoute",
+        "description": "Allowed disposal routes matching chk_waste_entries_disposal_route."
+      },
+      "WasteStream": {
+        "type": "string",
+        "enum": [
+          "organic",
+          "food",
+          "plastic",
+          "glass",
+          "paper_cardboard",
+          "metal",
+          "e_waste",
+          "hazardous",
+          "general_mixed",
+          "garden",
+          "other"
+        ],
+        "title": "WasteStream",
+        "description": "Allowed waste streams matching chk_waste_entries_stream."
+      },
+      "WaterEvidenceAttachment": {
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "File Name"
+          },
+          "file_hash": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "File Hash",
+            "description": "SHA-256 digest of the meter photo."
+          },
+          "file_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Url",
+            "description": "Storage URL or preview reference."
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "file_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Size Bytes"
+          },
+          "uploaded_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded By"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Uploaded At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_name",
+          "file_hash"
+        ],
+        "title": "WaterEvidenceAttachment",
+        "description": "Optional meter dial photo metadata aligned with the `evidence` table."
+      },
+      "WaterMeterCreate": {
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Property Id",
+            "description": "Property UUID or identifier."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "description": "Human-friendly meter label (e.g. Main NWSDB Gate Meter)."
+          },
+          "source": {
+            "$ref": "#/components/schemas/WaterMeterSource",
+            "description": "Water supply source.",
+            "default": "nwsdb"
+          },
+          "meter_number": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meter Number",
+            "description": "Physical serial or account meter number."
+          },
+          "max_reading": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Reading",
+            "description": "Maximum dial value before rollover to 0 (e.g. 99999 for a 5-digit meter)."
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "description": "Whether the meter is active for monthly readings.",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "property_id",
+          "name"
+        ],
+        "title": "WaterMeterCreate",
+        "description": "Request payload to register a water meter for a property."
+      },
+      "WaterMeterResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "property_id": {
+            "type": "string",
+            "title": "Property Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "source": {
+            "$ref": "#/components/schemas/WaterMeterSource"
+          },
+          "meter_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meter Number"
+          },
+          "max_reading": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Reading"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "latest_reading": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Reading"
+          },
+          "latest_reading_period": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Reading Period"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "property_id",
+          "name",
+          "source"
+        ],
+        "title": "WaterMeterResponse",
+        "description": "Registered water meter enriched with its latest recorded reading."
+      },
+      "WaterMeterSource": {
+        "type": "string",
+        "enum": [
+          "nwsdb",
+          "borehole",
+          "well",
+          "bowser",
+          "rainwater",
+          "desalination",
+          "sub_meter",
+          "other"
+        ],
+        "title": "WaterMeterSource",
+        "description": "Allowed water meter sources matching chk_water_meters_source."
+      },
+      "WaterMeterUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaterMeterSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meter_number": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meter Number"
+          },
+          "max_reading": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Reading"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          }
+        },
+        "type": "object",
+        "title": "WaterMeterUpdate",
+        "description": "Partial update for an existing water meter."
+      },
+      "WaterReadingCreate": {
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Property Id"
+          },
+          "submission_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submission Id"
+          },
+          "meter_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Meter Id"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "title": "Period",
+            "description": "Billing month date (typically YYYY-MM-01)."
+          },
+          "previous_reading": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Reading",
+            "description": "Previous dial reading; auto-filled from last entry when omitted."
+          },
+          "current_reading": {
+            "type": "number",
+            "title": "Current Reading",
+            "description": "Current dial reading."
+          },
+          "is_rollover": {
+            "type": "boolean",
+            "title": "Is Rollover",
+            "description": "Set true if the meter dial wrapped past max_reading back to 0.",
+            "default": false
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By",
+            "default": "Representative"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaterEvidenceAttachment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "property_id",
+          "meter_id",
+          "period",
+          "current_reading"
+        ],
+        "title": "WaterReadingCreate",
+        "description": "Request payload to record a monthly water meter reading."
+      },
+      "WaterReadingResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "submission_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submission Id"
+          },
+          "property_id": {
+            "type": "string",
+            "title": "Property Id"
+          },
+          "meter_id": {
+            "type": "string",
+            "title": "Meter Id"
+          },
+          "meter_name": {
+            "type": "string",
+            "title": "Meter Name"
+          },
+          "period": {
+            "type": "string",
+            "format": "date",
+            "title": "Period"
+          },
+          "previous_reading": {
+            "type": "number",
+            "title": "Previous Reading"
+          },
+          "current_reading": {
+            "type": "number",
+            "title": "Current Reading"
+          },
+          "volume_m3": {
+            "type": "number",
+            "title": "Volume M3"
+          },
+          "is_rollover": {
+            "type": "boolean",
+            "title": "Is Rollover",
+            "default": false
+          },
+          "formula_used": {
+            "type": "string",
+            "title": "Formula Used"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaterEvidenceAttachment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "property_id",
+          "meter_id",
+          "meter_name",
+          "period",
+          "previous_reading",
+          "current_reading",
+          "volume_m3",
+          "formula_used"
+        ],
+        "title": "WaterReadingResponse",
+        "description": "Saved monthly water meter reading with auto-calculated volume_m3."
+      }
+    },
+    "securitySchemes": {
+      "PartnerApiKey": {
+        "type": "apiKey",
+        "description": "Partner integration API key supplied in the `X-API-Key` request header.",
+        "in": "header",
+        "name": "X-API-Key"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Health",
+      "description": "Service readiness, liveness, and runtime configuration checks."
+    },
+    {
+      "name": "OCR & Bills",
+      "description": "Utility bill image upload, dual-engine OCR extraction (PaddleOCR + TrOCR), draft retrieval, and mandatory Human-in-the-Loop (HITL) confirmation."
+    },
+    {
+      "name": "Water Meters",
+      "description": "Property water meter registry, monthly dial readings, rollover volume calculation, and reading history."
+    },
+    {
+      "name": "Scope 3",
+      "description": "Scope 3 hospitality activity capture covering Sri Lankan food purchases (30 categories), waste haulage, outsourced laundry, and guest transport."
+    },
+    {
+      "name": "LPG & TTVC",
+      "description": "LPG cylinder refill tracking with automatic weight calculation and TTVC Resource Efficiency Excel workbook validation and import."
+    },
+    {
+      "name": "Partner API",
+      "description": "Read-only, `X-API-Key`-protected endpoints for external sustainability partners, verifiers, and downstream reporting integrations."
+    }
+  ]
+}

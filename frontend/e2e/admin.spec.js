@@ -78,15 +78,32 @@ test('reporting date uses the correct factor and stores the trace', async ({ pag
 
   await page.getByRole('link', { name: 'Calculate emissions' }).click()
   const calculation = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Test a calculation' }) })
-  await calculation.getByLabel('Activity value').fill('360')
+  const amount = calculation.getByLabel('Activity value')
   await calculation.getByLabel('Activity unit').fill('MJ')
   await calculation.getByLabel('Approved factor').selectOption(code)
-  await calculation.getByLabel(/Reporting date/).fill('2025-12-31')
-  await calculation.getByRole('button', { name: 'Calculate emissions' }).click()
-  await expect(calculation.getByText('50 kg CO₂e', { exact: true })).toBeVisible()
-  await calculation.getByLabel(/Reporting date/).fill('2026-06-01')
-  await calculation.getByRole('button', { name: 'Calculate emissions' }).click()
-  await expect(calculation.getByText('60 kg CO₂e', { exact: true })).toBeVisible()
+
+  for (const [date, expected, version] of [
+    ['2025-12-31', '50', 1],
+    ['2026-06-01', '60', 2],
+  ]) {
+    await calculation.getByLabel(/Reporting date/).fill(date)
+    // Selecting a factor/date can trigger re-renders: fill required amount last.
+    await amount.fill('360')
+    await expect(amount).toHaveValue('360')
+    await expect.poll(() => calculation.locator('form').evaluate(f => f.checkValidity())).toBe(true)
+    const [response] = await Promise.all([
+      page.waitForResponse(r =>
+        r.url().includes('/ghg/calculate') && r.request().method() === 'POST'
+      ),
+      calculation.getByRole('button', { name: 'Calculate emissions' }).click(),
+    ])
+    expect(response.status(), `GHG request for ${date}`).toBe(200)
+    const data = await response.json()
+    expect(Number(data.emissions_kg_co2e)).toBe(Number(expected))
+    expect(data.factor_version).toBe(version)
+    await expect(calculation.locator('.calculation-result .result strong'))
+      .toHaveText(`${expected} kg CO₂e`)
+  }
   await page.reload()
   const history = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Calculation history' }) })
   await expect(history.getByRole('row').filter({ hasText: code })).toHaveCount(2)
@@ -112,18 +129,34 @@ test('dashboard shows database health and API monitoring', async ({ page }) => {
   await expect(monitoring.getByText('Server errors (5xx)')).toBeVisible()
 })
 
-test('reference catalog imports a reviewed historical factor as a draft', async ({ page }) => {
+test('reference catalog recognizes existing imports or imports a historical factor as draft', async ({ page }) => {
+  // This catalog candidate has a fixed (factor_code, version) unique key.
+  // Never attempt duplicate import against a database reused by earlier E2E runs.
+  const code = 'SLSEA_GRID_AEF_CO2'
+  const version = 5
+  const response = await page.request.get('http://127.0.0.1:58000/factors')
+  expect(response.ok()).toBeTruthy()
+  const before = await response.json()
+  const existing = before.find(f => f.factor_code === code && Number(f.version) === version)
+
   await page.goto('/factors')
   await page.getByRole('link', { name: 'Reference catalog' }).click()
   const catalog = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Source-backed reference catalog' }) })
   const row = catalog.getByRole('row').filter({ hasText: 'Sri Lanka grid 2023 (CO2 only)' })
   await expect(row).toContainText('0.4242')
-  await row.getByRole('button', { name: 'Import draft' }).click()
-  await expect(row.getByText('In library')).toBeVisible()
+  if (!existing) {
+    await row.getByRole('button', { name: 'Import draft' }).click()
+  }
+  await expect(row.getByText('In library')).toBeVisible({ timeout: 15000 })
+
   await page.getByRole('link', { name: 'Back to factor library' }).click()
   const library = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Factor library' }) })
   const imported = library.getByRole('row').filter({ hasText: 'Sri Lanka grid 2023 (CO2 only)' })
-  await expect(imported).toContainText('DRAFT')
+  if (existing) {
+    await expect(imported).toContainText(existing.status)
+  } else {
+    await expect(imported).toContainText('DRAFT')
+  }
 })
 
 test('smart classifier predicts and only calculates after factor confirmation', async ({ page }) => {

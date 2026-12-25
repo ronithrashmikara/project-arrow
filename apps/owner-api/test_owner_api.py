@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 
 @pytest.fixture
@@ -132,6 +133,22 @@ def test_missing_receipt_period(client):
     assert client.post('/owner/guest-receipt', json={'guest_nights': 1, 'period': '2024-01'}).status_code == 404
 
 
+def test_forecast_preserves_actuals(client, module):
+    def actuals():
+        with sqlite3.connect(module.app.state.db_path) as db:
+            months = db.execute('SELECT * FROM months ORDER BY period').fetchall()
+        return months, client.get('/owner/overview?year=2026').json()
+
+    before = actuals()
+    assert before[0] and before[1]['totals']['total_kg'] > 0
+    assert len(client.get('/owner/forecast').json()['points']) == 12
+    assert actuals() == before
+    job = client.post('/owner/jobs/retrain').json()
+    jobs = client.get('/owner/jobs').json()
+    assert any(j['id'] == job['id'] and j['status'] == 'completed' for j in jobs)
+    assert actuals() == before
+
+
 def test_forecast_jobs_recompute_persisted_metrics(client, module):
     before = client.get('/owner/forecast').json()
     assert before['training_data'] == 'demo'
@@ -179,12 +196,34 @@ def test_malformed_and_extra_input(client):
     assert client.put('/owner/budget', json={'annual_kg': 100, 'unknown': True}).status_code == 422
 
 
-def test_pdf_report(client):
-    response = client.get('/owner/report.pdf?year=2026')
+@pytest.mark.parametrize('year', [2025, 2026])
+def test_report_totals_match_dashboard(client, year):
+    dashboard = client.get(f'/owner/overview?year={year}').json()
+    rows = list(csv.DictReader(io.StringIO(client.get(f'/owner/report.csv?year={year}').text)))
+    response = client.get(f'/owner/report.pdf?year={year}')
     assert response.status_code == 200
     assert response.content.startswith(b'%PDF-')
     assert response.headers['content-type'] == 'application/pdf'
     assert 'attachment;' in response.headers['content-disposition']
+    lines = PdfReader(io.BytesIO(response.content)).pages[0].extract_text().splitlines()
+    assert f'Project Arrow demo inventory {year}' in lines
+    totals = dashboard['totals']
+    labels = {'scope1_kg': 'Scope 1', 'scope2_kg': 'Scope 2',
+              'scope3_kg': 'Selected Scope 3', 'total_kg': 'Annual total'}
+    for key, label in labels.items():
+        assert sum(float(row[key]) for row in rows) == totals[key]
+        assert f'{label}: {totals[key]:.2f} kg CO2e' in lines
+    assert sum(int(row['guest_nights']) for row in rows) == totals['guest_nights']
+    assert (f"Guest nights: {totals['guest_nights']}; intensity: "
+            f"{totals['kg_per_guest_night']:.2f} kg CO2e / guest-night") in lines
+    monthly = [line.split(' | ') for line in lines if line.startswith(f'{year}-')]
+    assert len(monthly) == len(rows) == len(dashboard['months']) == 12
+    for month, row, fields in zip(dashboard['months'], rows, monthly):
+        assert month['period'] == row['period'] == fields[0]
+        assert all(float(row[key]) == month[key] for key in labels)
+        assert fields[1] == f"{month['total_kg']:.2f} kg"
+        assert fields[2] == f"{month['guest_nights']} nights"
+        assert int(row['guest_nights']) == month['guest_nights']
 
 
 def test_seasonal_baseline_exact(client):

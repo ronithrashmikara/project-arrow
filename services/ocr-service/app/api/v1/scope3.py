@@ -16,7 +16,7 @@ from app.scope3.repository import (
     scope3_store,
 )
 
-router = APIRouter(prefix="/scope3", tags=["Scope 3 Capture"])
+router = APIRouter(prefix="/scope3", tags=["Scope 3"])
 
 
 @lru_cache(maxsize=1)

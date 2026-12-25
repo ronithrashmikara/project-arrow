@@ -173,6 +173,17 @@ class LpgTtvcRepositoryProtocol(Protocol):
 
     def import_ttvc_rows(self, payload: TtvcImportRequest) -> TtvcImportResponse: ...
 
+    def list_imported_ttvc_rows(
+        self,
+        property_id: Optional[str] = None,
+        period: Optional[str] = None,
+    ) -> List[TtvcValidatedRow]: ...
+
+    def list_import_jobs(
+        self,
+        property_id: Optional[str] = None,
+    ) -> List[TtvcImportResponse]: ...
+
 
 class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
     """Process-local repository for LPG cylinder refills and TTVC workbook imports."""
@@ -328,6 +339,29 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
         )
         self._import_jobs.append(job)
         return job
+
+    def list_imported_ttvc_rows(
+        self,
+        property_id: Optional[str] = None,
+        period: Optional[str] = None,
+    ) -> List[TtvcValidatedRow]:
+        normalized = period.strip()[:7] if period and period.strip() else None
+        results: List[TtvcValidatedRow] = []
+        for prop_id, row in self._imported_ttvc_rows:
+            if property_id and prop_id != property_id:
+                continue
+            if normalized and not row.period.startswith(normalized):
+                continue
+            results.append(row)
+        return results
+
+    def list_import_jobs(
+        self,
+        property_id: Optional[str] = None,
+    ) -> List[TtvcImportResponse]:
+        if not property_id:
+            return list(self._import_jobs)
+        return [job for job in self._import_jobs if job.property_id == property_id]
 
     def clear(self) -> None:
         self._lpg_entries.clear()

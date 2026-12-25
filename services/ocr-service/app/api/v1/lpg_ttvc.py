@@ -18,7 +18,7 @@ from app.schemas.lpg_ttvc import (
     TtvcValidateResponse,
 )
 
-router = APIRouter(tags=["LPG & TTVC Import"])
+router = APIRouter(tags=["LPG & TTVC"])
 
 
 @lru_cache(maxsize=1)
@@ -27,7 +27,11 @@ def get_lpg_ttvc_repository() -> LpgTtvcRepositoryProtocol:
     return lpg_ttvc_store
 
 
-@router.get("/lpg/entries", response_model=List[LpgEntryResponse])
+@router.get(
+    "/lpg/entries",
+    response_model=List[LpgEntryResponse],
+    summary="List LPG cylinder refill entries",
+)
 def list_lpg_entries(
     property_id: Optional[str] = Query(default=None, description="Filter by property ID."),
     period: Optional[str] = Query(default=None, description="Filter by billing month (YYYY-MM)."),
@@ -37,7 +41,12 @@ def list_lpg_entries(
     return repo.list_lpg_entries(property_id=property_id, period=period)
 
 
-@router.post("/lpg/entries", response_model=LpgEntryResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/lpg/entries",
+    response_model=LpgEntryResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Record an LPG cylinder refill entry",
+)
 def create_lpg_entry(
     payload: LpgEntryCreate,
     repo: LpgTtvcRepositoryProtocol = Depends(get_lpg_ttvc_repository),
@@ -52,7 +61,11 @@ def create_lpg_entry(
         ) from exc
 
 
-@router.post("/ttvc/validate", response_model=TtvcValidateResponse)
+@router.post(
+    "/ttvc/validate",
+    response_model=TtvcValidateResponse,
+    summary="Validate parsed TTVC workbook rows",
+)
 def validate_ttvc_import(
     payload: TtvcValidateRequest,
     repo: LpgTtvcRepositoryProtocol = Depends(get_lpg_ttvc_repository),
@@ -61,7 +74,12 @@ def validate_ttvc_import(
     return repo.validate_ttvc_rows(payload)
 
 
-@router.post("/ttvc/import", response_model=TtvcImportResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/ttvc/import",
+    response_model=TtvcImportResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Commit validated TTVC workbook rows",
+)
 def commit_ttvc_import(
     payload: TtvcImportRequest,
     repo: LpgTtvcRepositoryProtocol = Depends(get_lpg_ttvc_repository),

@@ -1,3 +1,5 @@
+from app.auth.shared_assignment import get_shared_assignment
+import os
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -38,7 +40,14 @@ async def enforce_auth(request: Request, call_next):
 
     marker = current_user_id.set(identity.user_id)
     try:
-        assignment = await run_in_threadpool(get_user_role, identity.user_id)
+        if os.getenv("ARROW_SHARED_AUTH_ENABLED") == "1":
+            assignment = await run_in_threadpool(
+                get_shared_assignment
+            )
+        else:
+            assignment = await run_in_threadpool(
+                get_user_role, identity.user_id
+            )
         request.state.identity = identity
         request.state.assignment = assignment
         if assignment is not None and assignment["role"] == "ADMIN":

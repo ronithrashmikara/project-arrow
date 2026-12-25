@@ -23,7 +23,9 @@ export const Header: React.FC<HeaderProps> = ({
   onSync,
   isSyncing,
 }) => {
-  const pendingCount = queue.filter((b) => b.status === 'pending' || b.status === 'failed').length;
+  const pendingCount = queue.filter(
+    (b) => b.status === 'queued' || b.status === 'pending' || b.status === 'failed',
+  ).length;
 
   return (
     <header className="sticky top-0 z-40 bg-brand-forest-deep/90 backdrop-blur-md border-b border-brand-teal-mountain/40 px-4 sm:px-8 py-3.5 transition-all">

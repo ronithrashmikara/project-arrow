@@ -1,0 +1,19 @@
+{
+  "name": "Project Arrow · Representative Portal",
+  "short_name": "Project Arrow",
+  "description": "Offline-first utility bill capture, water meter tracking, Scope 3 logging, and TTVC import portal for Sri Lankan hospitality properties.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#031912",
+  "background_color": "#040A05",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

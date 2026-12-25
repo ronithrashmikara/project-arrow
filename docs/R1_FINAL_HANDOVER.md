@@ -86,3 +86,31 @@ git log -1 --oneline
 - Production deployment, secure operational roles/HTTPS, backup retention/off-host recovery, team sign-off.
 
 Status: independent implementation/documentation prepared; local acceptance and exact new CI still pending, and full system completion requires joint verification. No percentage is asserted without agreed acceptance criteria.
+
+## Verification update — 25 December 2026
+
+Branch: feature/nadeera-r1-integration-v2
+Verified commit: e2e84af
+
+- GitHub Backend CI: SUCCESS (all three jobs).
+- Backend unit tests: PASS in GitHub CI.
+- PostgreSQL integration and browser tests: PASS in GitHub CI.
+- Docker deployment and backup restore: PASS in GitHub CI.
+- Local PostgreSQL integration: 14/14 PASS.
+- Local Security Matrix: 8/8 PASS.
+- Frontend production build: PASS.
+- Frontend ESLint: PASS.
+- Local Playwright E2E: 7/7 PASS in a completed run.
+
+CI evidence:
+https://github.com/ronithrashmikara/project-arrow/actions/runs/51807080006
+
+Remaining acceptance:
+- Live Supabase MFA verification and team authorization approval.
+- Official SLTDA verification workflow.
+- Real-data classifier and complete GHG factor coverage.
+- Team-wide integration and production security/deployment review.
+- Pull request review and approval before merge.
+
+This update records independent R1 verification only.
+It does not constitute full-system or production sign-off.

@@ -1,4 +1,4 @@
-﻿"""Read-only confirmed OCR electricity GHG simulation.
+"""Read-only confirmed OCR electricity GHG simulation.
 
 Requires an already authenticated, restricted PostgreSQL session.
 Local integration only; not authorized for official reporting.
@@ -59,6 +59,18 @@ def preview_confirmed_electricity(cur, bill_id):
         JOIN public.factor_versions fv
           ON fv.id = ef.version_id
         WHERE b.id = %s::uuid
+          AND EXISTS (
+              SELECT 1
+              FROM public.users u
+              JOIN public.property_users pu ON pu.user_id = u.id
+              WHERE u.auth_user_id =
+                    NULLIF(current_setting('app.current_user_id', true), '')::uuid
+                AND u.is_active = TRUE
+                AND u.role = 'representative'
+                AND pu.role = 'representative'
+                AND pu.property_id = b.property_uuid
+          )
+
           AND b.property_uuid IS NOT NULL
           AND b.submission_id IS NOT NULL
           AND b.document_type = 'electricity_bill'

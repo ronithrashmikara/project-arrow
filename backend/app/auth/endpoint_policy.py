@@ -9,6 +9,7 @@ PUBLIC_GET = frozenset({
 # Methods and route templates are explicit. New endpoints require policy review.
 # Compare the exact template matched by the router; schema validates IDs.
 ADMIN_ROUTES = frozenset({
+    ("GET", "/ghg/ocr-confirmed-preview/{bill_id}"),
     ("GET", "/admin/hotels"), ("POST", "/admin/hotels"),
     ("PATCH", "/admin/hotels/{hotel_id}/status"),
     ("PATCH", "/admin/hotels/{hotel_id}/registration-verification"),
@@ -28,6 +29,7 @@ ADMIN_ROUTES = frozenset({
 })
 
 SHARED_ROUTES = {
+    ("GET", "/ghg/ocr-confirmed-preview/{bill_id}"): frozenset({"REPRESENTATIVE"}),
     ("POST", "/ghg/calculate"): frozenset({"OWNER", "REPRESENTATIVE", "VERIFIER"}),
     ("POST", "/classifier/predict"): frozenset({"REPRESENTATIVE"}),
     ("POST", "/classifier/predict-batch"): frozenset({"REPRESENTATIVE"}),

@@ -1,3 +1,4 @@
+from time import time
 import base64
 import json
 import unittest
@@ -93,7 +94,7 @@ class AccessTests(unittest.TestCase):
     def test_allowed_admin_request_and_identity_cleanup(self):
         from app.auth.identity import current_user_id
         with patch("app.auth.middleware.auth_mode", return_value="supabase"), patch(
-            "app.auth.middleware.validate_access_token", return_value=Identity(ADMIN, "aal2")
+            "app.auth.middleware.validate_access_token", return_value=Identity(ADMIN, "aal2", mfa_verified_at=int(time()))
         ), patch("app.auth.middleware.get_user_role", return_value={"role": "ADMIN", "hotel_id": None}), patch(
             "app.auth.routes.get_all_user_roles", side_effect=lambda: [{"actor": current_user_id.get()}]
         ):

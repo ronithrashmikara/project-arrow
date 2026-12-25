@@ -13,6 +13,7 @@ from fastapi import HTTPException
 class Identity:
     user_id: str
     aal: str
+    mfa_verified_at: int | None = None
 
 
 def auth_mode():
@@ -54,6 +55,8 @@ def validate_access_token(token: str) -> Identity:
         if str(UUID(claims["sub"])) != user_id or claims.get("role") != "authenticated":
             raise ValueError("Unexpected token identity")
         aal = "aal2" if claims.get("aal") == "aal2" else "aal1"
+        from app.auth.session_window import latest_mfa_timestamp
+        mfa_verified_at = latest_mfa_timestamp(claims.get("amr")) if aal == "aal2" else None
     except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
         raise HTTPException(401, "Invalid user access token.") from error
-    return Identity(user_id, aal)
+    return Identity(user_id, aal, mfa_verified_at)

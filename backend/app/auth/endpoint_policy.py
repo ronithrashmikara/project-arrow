@@ -24,12 +24,14 @@ ADMIN_ROUTES = frozenset({
     ("GET", "/audit"), ("GET", "/audit/page"), ("GET", "/ops/metrics"),
     ("POST", "/ghg/calculate"), ("POST", "/classifier/predict"),
     ("POST", "/classifier/predict-batch"),
+    ("POST", "/classifier/ocr-preview"),
 })
 
 SHARED_ROUTES = {
     ("POST", "/ghg/calculate"): frozenset({"OWNER", "REPRESENTATIVE", "VERIFIER"}),
     ("POST", "/classifier/predict"): frozenset({"REPRESENTATIVE"}),
     ("POST", "/classifier/predict-batch"): frozenset({"REPRESENTATIVE"}),
+    ("POST", "/classifier/ocr-preview"): frozenset({"REPRESENTATIVE"}),
 }
 
 

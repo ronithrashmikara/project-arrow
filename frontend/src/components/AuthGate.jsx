@@ -3,6 +3,7 @@ import { Panel } from './AdminUi'
 import { request } from '../lib/api'
 import { supabase } from '../lib/supabase'
 import { useResource } from '../lib/useResource'
+import { beginAdminWindow, clearAdminWindow, readAdminWindow } from '../lib/adminSessionWindow'
 
 function Login({ onError }) {
   const [pending, setPending] = useState(false)
@@ -35,7 +36,7 @@ function Login({ onError }) {
   )
 }
 
-function Mfa({ onError }) {
+function Mfa({ onError, onVerified, userId }) {
   const [factors, setFactors] = useState(null)
   const [factorId, setFactorId] = useState('')
   const [enrollment, setEnrollment] = useState(null)
@@ -81,6 +82,8 @@ function Mfa({ onError }) {
     try {
       const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code })
       if (error) throw error
+      beginAdminWindow(sessionStorage, userId)
+      onVerified()
       setEnrollment(null)
     } catch (error) {
       onError(error.message)
@@ -129,6 +132,7 @@ function SignOut() {
     try {
       const { error } = await supabase.auth.signOut()
       if (error) throw error
+      clearAdminWindow(sessionStorage)
       setError('')
     } catch (failure) { setError(failure.message) }
   }
@@ -139,9 +143,11 @@ function AuthenticatedAdmin({ children }) {
   const [session, setSession] = useState(undefined)
   const [access, setAccess] = useState(null)
   const [error, setError] = useState('')
+  const [windowRevision, setWindowRevision] = useState(0)
 
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, value) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, value) => {
+      if (event === 'SIGNED_OUT') clearAdminWindow(sessionStorage)
       const userId = value?.user?.id || ''
       try {
         if (sessionStorage.getItem('arrow-admin-history-user') !== userId) {
@@ -167,7 +173,31 @@ function AuthenticatedAdmin({ children }) {
   }, [token])
 
   const current = access?.token === token ? access : null
-  if (current?.profile?.role === 'ADMIN' && current.profile.aal === 'aal2') {
+  // The window survives token refresh and page reload, but is never extended by either.
+  const adminWindow = readAdminWindow(sessionStorage, session?.user?.id)
+  const expiresAt = adminWindow?.expiresAt ?? null
+
+  useEffect(() => {
+    if (!expiresAt) return
+    let active = true
+    const expireIfNeeded = () => {
+      if (!active || readAdminWindow(sessionStorage, session?.user?.id)) return
+      clearAdminWindow(sessionStorage)
+      setWindowRevision((value) => value + 1)
+      supabase.auth.signOut().catch(() => setError('Session expired. Please sign in again.'))
+    }
+    const timer = window.setTimeout(expireIfNeeded, Math.max(0, expiresAt - Date.now()))
+    window.addEventListener('focus', expireIfNeeded)
+    document.addEventListener('visibilitychange', expireIfNeeded)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', expireIfNeeded)
+      document.removeEventListener('visibilitychange', expireIfNeeded)
+    }
+  }, [expiresAt, session?.user?.id, windowRevision])
+
+  if (current?.profile?.role === 'ADMIN' && current.profile.aal === 'aal2' && adminWindow) {
     return (
       <div>
         <div className="session-bar"><span>Administrator · MFA verified</span><SignOut /></div>
@@ -183,7 +213,8 @@ function AuthenticatedAdmin({ children }) {
         : !session ? <Login onError={setError} />
         : current.error ? <p className="error" role="alert">{current.error}</p>
         : current.profile.role !== 'ADMIN' ? <p className="error" role="alert">This account has no active administrator role.</p>
-        : <Mfa key={session.user.id} onError={setError} />}
+        : current.profile.aal === 'aal2' ? <p role="alert">Your 30-minute admin window has expired or is unavailable. Sign out and sign in again.</p>
+        : <Mfa key={session.user.id} userId={session.user.id} onError={setError} onVerified={() => setWindowRevision((value) => value + 1)} />}
       {error && <p className="error" role="alert">{error}</p>}
       {session && <SignOut />}
     </div>

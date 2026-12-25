@@ -68,7 +68,8 @@ class SecurityMatrixTests(unittest.TestCase):
         if token == "ADMIN-AAL1":
             return Identity(self.users["ADMIN"], "aal1")
         if token in self.users:
-            return Identity(self.users[token], "aal2")
+            from time import time
+            return Identity(self.users[token], "aal2", int(time()))
         raise HTTPException(401, "Invalid token")
 
     @staticmethod

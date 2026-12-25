@@ -90,7 +90,8 @@ class AdminIntegrationTests(unittest.TestCase):
 
         def authenticate(token):
             if token == "admin-mfa":
-                return Identity(admin, "aal2")
+                from time import time
+                return Identity(admin, "aal2", int(time()))
             if token == "admin-aal1":
                 return Identity(admin, "aal1")
             if token == "owner":

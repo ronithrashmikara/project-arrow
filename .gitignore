@@ -4,3 +4,19 @@ node_modules/
 .DS_Store
 assets/hero.mp4
 assets/hero.png
+AKARSHA_TODO.md
+AKARSHA BACKEND INVENTORY.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+apps/api/app/policy/store/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo

@@ -3,10 +3,14 @@
 Routes detected text regions:
 1. High-confidence printed text is handled by PaddleOCR.
 2. Low-confidence or suspected handwritten regions are routed to TrOCR for refinement.
-3. Produces unified ExtractedField objects with confidence scores and needs_review flags.
+3. Missing heavy ML dependencies fail gracefully with structured diagnostics or
+   cross-engine fallback rather than unhandled crashes.
+4. Produces unified ExtractedField objects with confidence scores, char_confidences,
+   and mandatory needs_review flags for handwritten / low-confidence fields.
 """
 
-from typing import Any, Dict, List, Optional, Tuple, Union
+from importlib.util import find_spec
+from typing import Any, Dict, List, Optional, Union
 import numpy as np
 
 try:
@@ -20,6 +24,7 @@ except ImportError:
     Image = None
 
 from app.config import settings
+from app.engines.base_engine import OCREngineUnavailableError
 from app.engines.paddle_engine import PaddleOCREngine, paddle_engine
 from app.engines.trocr_engine import TrOCREngine, trocr_engine
 from app.schemas.ocr import (
@@ -58,8 +63,8 @@ def is_suspected_handwriting(
 
     Criteria:
     1. PaddleOCR confidence is below confidence_threshold.
-    2. Contains digit fragments, slashes, or symbols typical of handwritten dates/figures.
-    3. Low aspect ratio boxes with low OCR confidence.
+    2. Empty recognition output on a detected box.
+    3. Short digit/annotation tokens with borderline confidence (< 0.90).
     """
     if token.confidence < confidence_threshold:
         return True
@@ -68,7 +73,7 @@ def is_suspected_handwriting(
     if not text:
         return True
 
-    # Single or double character detections with borderline confidence often indicate handwritten notes
+    # Short detections (handwritten meter digits / annotations) with borderline confidence
     if len(text) <= 3 and token.confidence < 0.90:
         return True
 
@@ -83,8 +88,9 @@ def build_char_confidences_from_token(
     """Generate per-character confidence scores for a token."""
     char_list: List[CharacterConfidence] = []
     for char in text:
-        # Numerical digits are strictly flagged if not highly confident
-        is_low = (base_confidence < threshold)
+        is_low = (base_confidence < threshold) or (
+            char.isdigit() and base_confidence < settings.CONFIDENCE_THRESHOLD
+        )
         char_list.append(
             CharacterConfidence(
                 char=char,
@@ -93,6 +99,10 @@ def build_char_confidences_from_token(
             )
         )
     return char_list
+
+
+def _normalize_compare_text(text: str) -> str:
+    return "".join(text.strip().lower().split())
 
 
 class DualEngineRouter:
@@ -112,6 +122,22 @@ class DualEngineRouter:
             else settings.CONFIDENCE_THRESHOLD
         )
 
+    def get_engine_diagnostics(self) -> Dict[str, Any]:
+        """Inspect ML engine availability without triggering heavyweight weight loads."""
+        paddle_installed = find_spec("paddleocr") is not None
+        torch_installed = find_spec("torch") is not None
+        transformers_installed = find_spec("transformers") is not None
+        return {
+            "paddleocr": {
+                "installed": paddle_installed,
+                "loaded": getattr(self.paddle, "is_loaded", False),
+            },
+            "trocr": {
+                "installed": torch_installed and transformers_installed,
+                "loaded": getattr(self.trocr, "is_loaded", False),
+            },
+        }
+
     def route_document(
         self,
         image: np.ndarray,
@@ -120,19 +146,49 @@ class DualEngineRouter:
         """Perform dual-engine OCR across the full document image.
 
         1. PaddleOCR detects all text boxes and extracts initial predictions.
-        2. Regions with low confidence or suspected handwriting are cropped and
+        2. If PaddleOCR is unavailable, falls back to whole-image TrOCR handwriting
+           inference; if both engines are unavailable, raises OCREngineUnavailableError.
+        3. Regions with low confidence or suspected handwriting are cropped and
            re-evaluated with TrOCR.
-        3. Returns unified ExtractedField objects with needs_review flags.
-
-        Args:
-            image: Preprocessed or raw BGR numpy image array.
-            field_labels: Optional mapping of detection index to semantic field name.
-
-        Returns:
-            List of ExtractedField items.
+        4. Returns unified ExtractedField objects with confidence, char_confidences,
+           is_handwritten, and needs_review flags.
         """
-        # Step 1: Detect and recognize with PaddleOCR
-        tokens = self.paddle.detect_and_recognize(image)
+        # Step 1: Detect and recognize with PaddleOCR (with graceful fallback to TrOCR)
+        try:
+            tokens = self.paddle.detect_and_recognize(image)
+        except (ImportError, OCREngineUnavailableError) as paddle_err:
+            # PaddleOCR unavailable -> fall back to TrOCR whole-image recognition
+            try:
+                t_text, t_conf, t_chars = self.trocr.recognize_crop(image)
+            except (ImportError, OCREngineUnavailableError) as trocr_err:
+                raise OCREngineUnavailableError(
+                    "Neither PaddleOCR nor TrOCR ML dependencies are installed. "
+                    "Install paddleocr or torch+transformers to run live OCR inference.",
+                    missing_dependencies=["paddleocr", "torch", "transformers"],
+                ) from (trocr_err or paddle_err)
+
+            if not t_text:
+                return []
+
+            has_uncertain_char = any(cc.is_low_confidence for cc in t_chars)
+            is_low = t_conf < self.confidence_threshold
+            return [
+                ExtractedField(
+                    field_name=(field_labels.get(0) if field_labels else "field_1"),
+                    raw_text=t_text,
+                    normalized_value=None,
+                    confidence=round(t_conf, 4),
+                    is_low_confidence=is_low,
+                    needs_review=True,  # Fallback handwriting always requires human review
+                    is_handwritten=True,
+                    engine="trocr",
+                    char_confidences=t_chars
+                    or build_char_confidences_from_token(
+                        t_text, t_conf, self.confidence_threshold
+                    ),
+                )
+            ]
+
         extracted_fields: List[ExtractedField] = []
 
         for idx, token in enumerate(tokens):
@@ -148,32 +204,40 @@ class DualEngineRouter:
             )
 
             if needs_trocr_refinement and token.bounding_box is not None:
-                # Crop region and feed to TrOCR
                 crop = crop_bounding_box(image, token.bounding_box)
                 try:
                     trocr_text, trocr_conf, trocr_chars = self.trocr.recognize_crop(crop)
                 except Exception:
-                    # If TrOCR inference fails or model is unavailable, fall back cleanly
+                    # If TrOCR inference fails or model is unavailable, fall back cleanly to PaddleOCR
                     trocr_text, trocr_conf, trocr_chars = "", 0.0, []
 
+                agreed = bool(
+                    trocr_text
+                    and token.text
+                    and _normalize_compare_text(trocr_text)
+                    == _normalize_compare_text(token.text)
+                )
+
                 # Ensemble decision logic
-                if trocr_text and (trocr_conf > token.confidence or token.confidence < 0.60):
+                if agreed:
+                    chosen_text = token.text
+                    chosen_conf = min(1.0, max(token.confidence, trocr_conf) + 0.05)
+                    chosen_engine = "ensemble"
+                    is_handwritten = token.confidence < 0.75
+                    char_confs = trocr_chars or build_char_confidences_from_token(
+                        chosen_text, chosen_conf, self.confidence_threshold
+                    )
+                elif trocr_text and (
+                    trocr_conf > token.confidence or token.confidence < 0.60
+                ):
                     chosen_text = trocr_text
                     chosen_conf = trocr_conf
                     chosen_engine = "trocr"
                     is_handwritten = True
-                    char_confs = trocr_chars
-                elif trocr_text and trocr_text == token.text:
-                    # Both engines agreed on the text! Boost confidence
-                    chosen_text = token.text
-                    chosen_conf = min(1.0, max(token.confidence, trocr_conf) + 0.05)
-                    chosen_engine = "ensemble"
-                    is_handwritten = False
-                    char_confs = build_char_confidences_from_token(
+                    char_confs = trocr_chars or build_char_confidences_from_token(
                         chosen_text, chosen_conf, self.confidence_threshold
                     )
                 else:
-                    # Keep PaddleOCR result
                     chosen_text = token.text
                     chosen_conf = token.confidence
                     chosen_engine = "paddleocr"
@@ -191,7 +255,9 @@ class DualEngineRouter:
                     chosen_text, chosen_conf, self.confidence_threshold
                 )
 
+            has_uncertain_char = any(cc.is_low_confidence for cc in char_confs)
             is_low = chosen_conf < self.confidence_threshold
+            needs_review = is_low or is_handwritten or has_uncertain_char
 
             field = ExtractedField(
                 field_name=field_name,
@@ -199,7 +265,7 @@ class DualEngineRouter:
                 normalized_value=None,  # Downstream parser populates normalized value
                 confidence=round(chosen_conf, 4),
                 is_low_confidence=is_low,
-                needs_review=is_low,
+                needs_review=needs_review,
                 is_handwritten=is_handwritten,
                 engine=chosen_engine,
                 bounding_box=token.bounding_box,
@@ -215,7 +281,7 @@ class DualEngineRouter:
         field_name: str = "cropped_field",
         force_handwriting: bool = False,
     ) -> ExtractedField:
-        """Route a single isolated image crop (e.g. meter reading or handwriting slip).
+        """Route a single isolated image crop (e.g. handwritten meter reading or slip).
 
         Args:
             crop_image: OpenCV BGR array or PIL Image.
@@ -223,53 +289,128 @@ class DualEngineRouter:
             force_handwriting: If True, prioritize TrOCR directly.
 
         Returns:
-            ExtractedField instance with confidence and needs_review set.
+            ExtractedField instance with confidence, char_confidences, and needs_review set.
         """
         if force_handwriting:
-            text, conf, chars = self.trocr.recognize_crop(crop_image)
-            is_low = conf < self.confidence_threshold
+            try:
+                text, conf, chars = self.trocr.recognize_crop(crop_image)
+                char_confs = chars or build_char_confidences_from_token(
+                    text, conf, self.confidence_threshold
+                )
+                is_low = conf < self.confidence_threshold
+                return ExtractedField(
+                    field_name=field_name,
+                    raw_text=text,
+                    confidence=round(conf, 4),
+                    is_low_confidence=is_low,
+                    needs_review=True,  # Handwritten crops always flagged for review
+                    is_handwritten=True,
+                    engine="trocr",
+                    char_confidences=char_confs,
+                )
+            except (ImportError, OCREngineUnavailableError) as trocr_err:
+                try:
+                    p_text, p_conf = self.paddle.recognize_crop(crop_image)
+                except (ImportError, OCREngineUnavailableError) as paddle_err:
+                    raise OCREngineUnavailableError(
+                        "Neither TrOCR nor PaddleOCR ML dependencies are installed.",
+                        missing_dependencies=["torch", "transformers", "paddleocr"],
+                    ) from (paddle_err or trocr_err)
+
+                is_low = p_conf < self.confidence_threshold
+                return ExtractedField(
+                    field_name=field_name,
+                    raw_text=p_text,
+                    confidence=round(p_conf, 4),
+                    is_low_confidence=is_low,
+                    needs_review=True,
+                    is_handwritten=True,
+                    engine="paddleocr",
+                    char_confidences=build_char_confidences_from_token(
+                        p_text, p_conf, self.confidence_threshold
+                    ),
+                )
+
+        # Attempt PaddleOCR first, falling back cleanly to TrOCR if PaddleOCR is unavailable
+        try:
+            p_text, p_conf = self.paddle.recognize_crop(crop_image)
+        except (ImportError, OCREngineUnavailableError) as paddle_err:
+            try:
+                t_text, t_conf, t_chars = self.trocr.recognize_crop(crop_image)
+            except (ImportError, OCREngineUnavailableError) as trocr_err:
+                raise OCREngineUnavailableError(
+                    "Neither PaddleOCR nor TrOCR ML dependencies are installed.",
+                    missing_dependencies=["paddleocr", "torch", "transformers"],
+                ) from (trocr_err or paddle_err)
+
+            char_confs = t_chars or build_char_confidences_from_token(
+                t_text, t_conf, self.confidence_threshold
+            )
+            is_low = t_conf < self.confidence_threshold
             return ExtractedField(
                 field_name=field_name,
-                raw_text=text,
-                confidence=conf,
+                raw_text=t_text,
+                confidence=round(t_conf, 4),
                 is_low_confidence=is_low,
-                needs_review=is_low,
+                needs_review=True,
                 is_handwritten=True,
                 engine="trocr",
-                char_confidences=chars,
+                char_confidences=char_confs,
             )
 
-        # Attempt PaddleOCR first
-        p_text, p_conf = self.paddle.recognize_crop(crop_image)
-
         if p_conf < self.confidence_threshold or not p_text:
-            # Low confidence on crop -> try TrOCR
-            t_text, t_conf, t_chars = self.trocr.recognize_crop(crop_image)
-            if t_conf > p_conf and t_text:
+            try:
+                t_text, t_conf, t_chars = self.trocr.recognize_crop(crop_image)
+            except Exception:
+                t_text, t_conf, t_chars = "", 0.0, []
+
+            if t_text and p_text and _normalize_compare_text(t_text) == _normalize_compare_text(p_text):
+                boosted = min(1.0, max(p_conf, t_conf) + 0.05)
+                char_confs = t_chars or build_char_confidences_from_token(
+                    p_text, boosted, self.confidence_threshold
+                )
+                is_low = boosted < self.confidence_threshold
+                is_hw = p_conf < 0.75
+                return ExtractedField(
+                    field_name=field_name,
+                    raw_text=p_text,
+                    confidence=round(boosted, 4),
+                    is_low_confidence=is_low,
+                    needs_review=is_low or is_hw or any(c.is_low_confidence for c in char_confs),
+                    is_handwritten=is_hw,
+                    engine="ensemble",
+                    char_confidences=char_confs,
+                )
+
+            if t_text and (t_conf > p_conf or p_conf < 0.60):
+                char_confs = t_chars or build_char_confidences_from_token(
+                    t_text, t_conf, self.confidence_threshold
+                )
                 is_low = t_conf < self.confidence_threshold
                 return ExtractedField(
                     field_name=field_name,
                     raw_text=t_text,
-                    confidence=t_conf,
+                    confidence=round(t_conf, 4),
                     is_low_confidence=is_low,
-                    needs_review=is_low,
+                    needs_review=True,
                     is_handwritten=True,
                     engine="trocr",
-                    char_confidences=t_chars,
+                    char_confidences=char_confs,
                 )
 
+        char_confs = build_char_confidences_from_token(
+            p_text, p_conf, self.confidence_threshold
+        )
         is_low = p_conf < self.confidence_threshold
         return ExtractedField(
             field_name=field_name,
             raw_text=p_text,
-            confidence=p_conf,
+            confidence=round(p_conf, 4),
             is_low_confidence=is_low,
-            needs_review=is_low,
+            needs_review=is_low or any(c.is_low_confidence for c in char_confs),
             is_handwritten=False,
             engine="paddleocr",
-            char_confidences=build_char_confidences_from_token(
-                p_text, p_conf, self.confidence_threshold
-            ),
+            char_confidences=char_confs,
         )
 
 

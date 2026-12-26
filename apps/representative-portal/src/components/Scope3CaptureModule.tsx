@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { DEFAULT_PROPERTY_ID } from '../services/waterService';
 import {
   createScope3Entry,
@@ -26,14 +27,22 @@ export const Scope3CaptureModule: React.FC<Scope3CaptureModuleProps> = ({
   const [foodCategories, setFoodCategories] =
     useState<FoodCategoryItem[]>(STARTER_FOOD_CATEGORIES);
   const [entries, setEntries] = useState<Scope3Entry[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
-    const [categories, { entries: loadedEntries }] = await Promise.all([
-      fetchFoodCategories(isOnline),
-      fetchScope3Entries(propertyId, isOnline),
-    ]);
-    setFoodCategories(categories);
-    setEntries(loadedEntries);
+    setLoadError(null);
+    try {
+      const [categories, { entries: loadedEntries }] = await Promise.all([
+        fetchFoodCategories(isOnline),
+        fetchScope3Entries(propertyId, isOnline),
+      ]);
+      setFoodCategories(categories);
+      setEntries(loadedEntries);
+    } catch (err: unknown) {
+      setLoadError(
+        err instanceof Error ? err.message : 'Unable to load Scope 3 activity entries.',
+      );
+    }
   }, [propertyId, isOnline]);
 
   useEffect(() => {
@@ -52,6 +61,13 @@ export const Scope3CaptureModule: React.FC<Scope3CaptureModuleProps> = ({
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div className="p-3.5 rounded-xl bg-brand-copper-warm/15 border border-brand-gold-sunset/50 text-brand-gold-sunset text-xs flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <span>{loadError}</span>
+        </div>
+      )}
+
       <Scope3EntryForm
         propertyId={propertyId}
         foodCategories={foodCategories}

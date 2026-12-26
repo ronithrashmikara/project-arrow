@@ -122,7 +122,7 @@ export interface Scope3Entry {
   recorded_by?: string | null;
   evidence?: Scope3EvidenceAttachment | null;
   created_at: string;
-  sync_status?: 'synced' | 'queued_offline';
+  sync_status?: 'synced' | 'pending' | 'queued_offline';
 }
 
 export const STARTER_FOOD_CATEGORIES: FoodCategoryItem[] = [

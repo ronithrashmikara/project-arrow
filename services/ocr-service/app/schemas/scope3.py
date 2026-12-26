@@ -93,7 +93,12 @@ class Scope3EvidenceAttachment(BaseModel):
 class Scope3EntryCreate(BaseModel):
     """Request payload to create a Scope 3 activity entry."""
 
-    property_id: str = Field(..., min_length=1, max_length=64)
+    property_id: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description="Target property ID (validated against authenticated membership; derived automatically for single-property users when omitted).",
+    )
     submission_id: Optional[str] = Field(default=None, max_length=64)
     category: Scope3Category
     period: date = Field(..., description="Billing month date (YYYY-MM-01).")

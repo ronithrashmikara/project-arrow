@@ -8,7 +8,7 @@ PostgreSQL / Supabase implementation backed by `food_categories`,
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import List, Optional, Protocol, runtime_checkable
+from typing import Collection, List, Optional, Protocol, runtime_checkable
 import uuid
 
 from app.schemas.scope3 import (
@@ -24,16 +24,26 @@ class Scope3ValidationError(ValueError):
     """Raised when a Scope 3 entry violates domain validation rules."""
 
 
+class Scope3AuthorizationError(PermissionError):
+    """Raised when a caller attempts to read or write outside authorized property memberships."""
+
+
 @runtime_checkable
 class Scope3RepositoryProtocol(Protocol):
     """Contract for Scope 3 persistence."""
 
     def list_food_categories(self) -> List[FoodCategoryItem]: ...
-    def create_entry(self, payload: Scope3EntryCreate) -> Scope3EntryResponse: ...
+    def create_entry(
+        self,
+        payload: Scope3EntryCreate,
+        *,
+        authorized_property_id: Optional[str] = None,
+    ) -> Scope3EntryResponse: ...
     def list_entries(
         self,
         category: Optional[Scope3Category] = None,
         property_id: Optional[str] = None,
+        allowed_property_ids: Optional[Collection[str]] = None,
         period: Optional[str] = None,
     ) -> List[Scope3EntryResponse]: ...
 
@@ -47,17 +57,35 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
     def list_food_categories(self) -> List[FoodCategoryItem]:
         return list(FOOD_CATEGORIES)
 
-    def create_entry(self, payload: Scope3EntryCreate) -> Scope3EntryResponse:
-        if payload.category == Scope3Category.FOOD:
-            entry = self._build_food_entry(payload)
-        elif payload.category == Scope3Category.WASTE:
-            entry = self._build_waste_entry(payload)
-        elif payload.category == Scope3Category.LAUNDRY:
-            entry = self._build_laundry_entry(payload)
-        elif payload.category == Scope3Category.TRANSPORT:
-            entry = self._build_transport_entry(payload)
+    def create_entry(
+        self,
+        payload: Scope3EntryCreate,
+        *,
+        authorized_property_id: Optional[str] = None,
+    ) -> Scope3EntryResponse:
+        if authorized_property_id is not None:
+            if payload.property_id is not None and payload.property_id != authorized_property_id:
+                raise Scope3AuthorizationError(
+                    f"Write access denied for property '{payload.property_id}'."
+                )
+            effective_property_id = authorized_property_id
         else:
-            raise Scope3ValidationError(f"Unsupported Scope 3 category: {payload.category}")
+            if not payload.property_id:
+                raise Scope3ValidationError("property_id is required.")
+            effective_property_id = payload.property_id
+
+        scoped_payload = payload.model_copy(update={"property_id": effective_property_id})
+
+        if scoped_payload.category == Scope3Category.FOOD:
+            entry = self._build_food_entry(scoped_payload)
+        elif scoped_payload.category == Scope3Category.WASTE:
+            entry = self._build_waste_entry(scoped_payload)
+        elif scoped_payload.category == Scope3Category.LAUNDRY:
+            entry = self._build_laundry_entry(scoped_payload)
+        elif scoped_payload.category == Scope3Category.TRANSPORT:
+            entry = self._build_transport_entry(scoped_payload)
+        else:
+            raise Scope3ValidationError(f"Unsupported Scope 3 category: {scoped_payload.category}")
 
         self._entries.append(entry)
         return entry
@@ -66,9 +94,17 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
         self,
         category: Optional[Scope3Category] = None,
         property_id: Optional[str] = None,
+        allowed_property_ids: Optional[Collection[str]] = None,
         period: Optional[str] = None,
     ) -> List[Scope3EntryResponse]:
         items = list(self._entries)
+        if allowed_property_ids is not None:
+            allowed_set = set(allowed_property_ids)
+            if property_id and property_id not in allowed_set:
+                raise Scope3AuthorizationError(
+                    f"Read access denied for property '{property_id}'."
+                )
+            items = [e for e in items if e.property_id in allowed_set]
         if category is not None:
             items = [e for e in items if e.category == category]
         if property_id:

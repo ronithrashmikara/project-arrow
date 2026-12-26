@@ -19,8 +19,66 @@ except ImportError:
     Image = None
 
 from app.config import settings
-from app.engines.base_engine import BaseOCREngine
+from app.engines.base_engine import BaseOCREngine, OCREngineUnavailableError
 from app.schemas.ocr import CharacterConfidence
+
+
+def build_trocr_char_confidences(
+    decoded_text: str,
+    token_confidences: List[float],
+    low_char_threshold: Optional[float] = None,
+    digit_threshold: Optional[float] = None,
+) -> Tuple[float, List[CharacterConfidence]]:
+    """Map TrOCR sequence token probabilities onto per-character confidence items.
+
+    Distributes token probabilities proportionally across characters so a single
+    shaky handwritten digit retains its low-confidence flag rather than being
+    washed out by the sequence mean.
+    """
+    low_threshold = (
+        low_char_threshold
+        if low_char_threshold is not None
+        else settings.LOW_CONFIDENCE_CHAR_THRESHOLD
+    )
+    strict_digit_threshold = (
+        digit_threshold if digit_threshold is not None else settings.CONFIDENCE_THRESHOLD
+    )
+
+    if token_confidences:
+        sequence_confidence = float(np.mean(token_confidences))
+    else:
+        sequence_confidence = 0.5  # Neutral default if no generation steps occurred
+
+    if not decoded_text:
+        return round(sequence_confidence, 4), []
+
+    text_len = len(decoded_text)
+    if not token_confidences:
+        char_scores = [sequence_confidence] * text_len
+    elif len(token_confidences) >= text_len:
+        char_scores = [float(s) for s in token_confidences[:text_len]]
+    else:
+        # Proportionally map multi-character token scores across character positions
+        num_tokens = len(token_confidences)
+        char_scores = [
+            float(token_confidences[min(num_tokens - 1, (idx * num_tokens) // text_len)])
+            for idx in range(text_len)
+        ]
+
+    char_confidences: List[CharacterConfidence] = []
+    for char, score in zip(decoded_text, char_scores):
+        is_low = (score < low_threshold) or (
+            char.isdigit() and score < strict_digit_threshold
+        )
+        char_confidences.append(
+            CharacterConfidence(
+                char=char,
+                confidence=round(score, 4),
+                is_low_confidence=is_low,
+            )
+        )
+
+    return round(sequence_confidence, 4), char_confidences
 
 
 class TrOCREngine(BaseOCREngine):
@@ -56,9 +114,10 @@ class TrOCREngine(BaseOCREngine):
                 import torch
                 from transformers import TrOCRProcessor, VisionEncoderDecoderModel
             except ImportError as err:
-                raise ImportError(
-                    "torch and transformers are required to run TrOCR. "
-                    "Please install requirements before running handwriting inference."
+                raise OCREngineUnavailableError(
+                    "torch and transformers are required to run TrOCR handwriting inference. "
+                    "Install ML requirements or mock the OCR engine in lightweight environments.",
+                    missing_dependencies=["torch", "transformers"],
                 ) from err
 
             self._torch = torch
@@ -140,36 +199,14 @@ class TrOCREngine(BaseOCREngine):
                 max_prob = float(torch.max(probs, dim=-1).values.squeeze().item())
                 token_confidences.append(max_prob)
 
-        if token_confidences:
-            sequence_confidence = float(np.mean(token_confidences))
-        else:
-            sequence_confidence = 0.5  # Neutral default if no generation steps occurred
+        sequence_confidence, char_confidences = build_trocr_char_confidences(
+            decoded_text=decoded_text,
+            token_confidences=token_confidences,
+            low_char_threshold=settings.LOW_CONFIDENCE_CHAR_THRESHOLD,
+            digit_threshold=settings.CONFIDENCE_THRESHOLD,
+        )
 
-        # Compute character-level confidence breakdown for highlighting dubious digits in UI
-        char_confidences: List[CharacterConfidence] = []
-        low_threshold = settings.LOW_CONFIDENCE_CHAR_THRESHOLD
-
-        if decoded_text:
-            # Map sequence probabilities across characters
-            if len(token_confidences) >= len(decoded_text):
-                char_scores = token_confidences[: len(decoded_text)]
-            elif token_confidences:
-                # Interpolate if tokens are multi-character
-                char_scores = [sequence_confidence] * len(decoded_text)
-            else:
-                char_scores = [sequence_confidence] * len(decoded_text)
-
-            for char, score in zip(decoded_text, char_scores):
-                is_low = (score < low_threshold) or (char.isdigit() and score < settings.CONFIDENCE_THRESHOLD)
-                char_confidences.append(
-                    CharacterConfidence(
-                        char=char,
-                        confidence=round(score, 4),
-                        is_low_confidence=is_low,
-                    )
-                )
-
-        return decoded_text, round(sequence_confidence, 4), char_confidences
+        return decoded_text, sequence_confidence, char_confidences
 
 
 # Global singleton instance

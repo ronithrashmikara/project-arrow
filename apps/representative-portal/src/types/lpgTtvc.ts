@@ -46,7 +46,7 @@ export interface LpgEntry {
   recorded_by?: string | null;
   evidence?: LpgEvidenceAttachment | null;
   created_at: string;
-  sync_status?: 'synced' | 'queued_offline';
+  sync_status?: 'synced' | 'pending' | 'queued_offline';
 }
 
 export type LpgSizePreset = '12.5' | '37.5' | '5' | 'custom';
@@ -140,4 +140,5 @@ export interface TtvcImportResponse {
   error_summary: TtvcRowIssue[];
   imported_by: string;
   completed_at: string;
+  sync_status?: 'synced' | 'pending';
 }

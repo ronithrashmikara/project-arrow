@@ -927,7 +927,16 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({
             </p>
           )}
 
-          {importOutcome && (
+          {importOutcome && importOutcome.status === 'pending' && (
+            <div className="p-3.5 rounded-xl bg-brand-gold-sunset/10 border border-brand-gold-sunset/40 text-brand-gold-sunset text-xs flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+              <span>
+                Queued <strong>{importOutcome.rows_imported}</strong> valid entries from &ldquo;{sheetName}&rdquo; as <strong>pending</strong> while offline or unreachable. Retry once reconnected to confirm into Confirmed Ledger History.
+              </span>
+            </div>
+          )}
+
+          {importOutcome && importOutcome.status !== 'pending' && (
             <div className="p-3.5 rounded-xl bg-brand-emerald-fresh/10 border border-brand-emerald-fresh/40 text-brand-emerald-mint text-xs flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-brand-emerald-electric flex-shrink-0" />
               <span>
@@ -954,7 +963,11 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({
             <button
               type="button"
               onClick={handleConfirmImport}
-              disabled={importing || importOutcome !== null || validation.valid_count === 0}
+              disabled={
+                importing ||
+                (importOutcome !== null && importOutcome.status !== 'pending') ||
+                validation.valid_count === 0
+              }
               className="flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-brand-emerald-electric text-brand-midnight text-xs font-bold tracking-wide hover:bg-brand-emerald-fresh transition-all shadow-glow-emerald disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {importing ? (
@@ -962,7 +975,7 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>Importing Valid Entries...</span>
                 </>
-              ) : importOutcome !== null ? (
+              ) : importOutcome !== null && importOutcome.status !== 'pending' ? (
                 <>
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Imported to Ledger</span>
@@ -976,7 +989,8 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({
                 <>
                   <CheckCircle2 className="w-4 h-4" />
                   <span>
-                    Confirm & Import {validation.valid_count} Valid{' '}
+                    {importOutcome?.status === 'pending' ? 'Retry Import' : 'Confirm & Import'}{' '}
+                    {validation.valid_count} Valid{' '}
                     {validation.valid_count === 1 ? 'Entry' : 'Entries'}
                     {validation.invalid_count > 0
                       ? ` (Skip ${validation.invalid_count} Invalid)`

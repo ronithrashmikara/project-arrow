@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 import math
 import re
-from typing import Dict, List, Optional, Protocol, Set, Tuple, Union, runtime_checkable
+from typing import Collection, Dict, List, Optional, Protocol, Set, Tuple, Union, runtime_checkable
 import uuid
 
 from app.schemas.lpg_ttvc import (
@@ -28,6 +28,10 @@ from app.schemas.lpg_ttvc import (
 
 class LpgTtvcValidationError(ValueError):
     """Raised when an LPG entry or TTVC import violates domain validation rules."""
+
+
+class LpgTtvcAuthorizationError(PermissionError):
+    """Raised when a caller attempts to access or modify an unauthorized property."""
 
 
 MONTH_NAME_TO_NUM: Dict[str, int] = {
@@ -161,17 +165,33 @@ def detect_missing_flat_columns(headers: List[str]) -> List[str]:
 class LpgTtvcRepositoryProtocol(Protocol):
     """Contract for LPG cylinder and TTVC Excel import persistence."""
 
-    def create_lpg_entry(self, payload: LpgEntryCreate) -> LpgEntryResponse: ...
+    def create_lpg_entry(
+        self,
+        payload: LpgEntryCreate,
+        *,
+        authorized_property_id: Optional[str] = None,
+    ) -> LpgEntryResponse: ...
 
     def list_lpg_entries(
         self,
         property_id: Optional[str] = None,
+        allowed_property_ids: Optional[Collection[str]] = None,
         period: Optional[str] = None,
     ) -> List[LpgEntryResponse]: ...
 
-    def validate_ttvc_rows(self, payload: TtvcValidateRequest) -> TtvcValidateResponse: ...
+    def validate_ttvc_rows(
+        self,
+        payload: TtvcValidateRequest,
+        *,
+        authorized_property_id: Optional[str] = None,
+    ) -> TtvcValidateResponse: ...
 
-    def import_ttvc_rows(self, payload: TtvcImportRequest) -> TtvcImportResponse: ...
+    def import_ttvc_rows(
+        self,
+        payload: TtvcImportRequest,
+        *,
+        authorized_property_id: Optional[str] = None,
+    ) -> TtvcImportResponse: ...
 
 
 class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
@@ -183,11 +203,34 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
         self._imported_fingerprints: Set[Tuple[str, str, str, str, float]] = set()
         self._import_jobs: List[TtvcImportResponse] = []
 
+    @staticmethod
+    def _resolve_property_id(
+        requested_property_id: Optional[str],
+        authorized_property_id: Optional[str],
+    ) -> str:
+        if authorized_property_id is not None:
+            if requested_property_id is not None and requested_property_id != authorized_property_id:
+                raise LpgTtvcAuthorizationError(
+                    f"Access denied for property '{requested_property_id}'."
+                )
+            return authorized_property_id
+        if not requested_property_id:
+            raise LpgTtvcValidationError("property_id is required.")
+        return requested_property_id
+
     # ------------------------------------------------------------------
     # LPG Cylinder Entries
     # ------------------------------------------------------------------
 
-    def create_lpg_entry(self, payload: LpgEntryCreate) -> LpgEntryResponse:
+    def create_lpg_entry(
+        self,
+        payload: LpgEntryCreate,
+        *,
+        authorized_property_id: Optional[str] = None,
+    ) -> LpgEntryResponse:
+        effective_property_id = self._resolve_property_id(
+            payload.property_id, authorized_property_id
+        )
         if not math.isfinite(payload.cylinder_size_kg) or payload.cylinder_size_kg <= 0:
             raise LpgTtvcValidationError("cylinder_size_kg must be greater than zero.")
         if payload.cylinder_size_kg > 5000:
@@ -203,7 +246,7 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
 
         entry = LpgEntryResponse(
             id=str(uuid.uuid4()),
-            property_id=payload.property_id,
+            property_id=effective_property_id,
             submission_id=payload.submission_id,
             period=payload.period,
             cylinder_size_kg=size_kg,
@@ -224,9 +267,17 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
     def list_lpg_entries(
         self,
         property_id: Optional[str] = None,
+        allowed_property_ids: Optional[Collection[str]] = None,
         period: Optional[str] = None,
     ) -> List[LpgEntryResponse]:
         items = list(self._lpg_entries)
+        if allowed_property_ids is not None:
+            allowed_set = set(allowed_property_ids)
+            if property_id and property_id not in allowed_set:
+                raise LpgTtvcAuthorizationError(
+                    f"Read access denied for property '{property_id}'."
+                )
+            items = [e for e in items if e.property_id in allowed_set]
         if property_id:
             items = [e for e in items if e.property_id == property_id]
         if period:
@@ -239,7 +290,15 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
     # TTVC Excel Validation & Import
     # ------------------------------------------------------------------
 
-    def validate_ttvc_rows(self, payload: TtvcValidateRequest) -> TtvcValidateResponse:
+    def validate_ttvc_rows(
+        self,
+        payload: TtvcValidateRequest,
+        *,
+        authorized_property_id: Optional[str] = None,
+    ) -> TtvcValidateResponse:
+        effective_property_id = self._resolve_property_id(
+            payload.property_id, authorized_property_id
+        )
         missing_columns = (
             [] if payload.is_matrix_format else detect_missing_flat_columns(payload.headers)
         )
@@ -252,7 +311,7 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
         for raw in payload.rows:
             validated = self._validate_single_row(
                 raw=raw,
-                property_id=payload.property_id,
+                property_id=effective_property_id,
                 missing_columns=missing_columns,
                 seen_in_batch=seen_in_batch,
             )
@@ -263,7 +322,7 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
                 invalid_rows.append(validated)
 
         return TtvcValidateResponse(
-            property_id=payload.property_id,
+            property_id=effective_property_id,
             file_name=payload.file_name,
             total_rows=len(all_rows),
             valid_count=len(valid_rows),
@@ -274,16 +333,25 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
             all_rows=all_rows,
         )
 
-    def import_ttvc_rows(self, payload: TtvcImportRequest) -> TtvcImportResponse:
+    def import_ttvc_rows(
+        self,
+        payload: TtvcImportRequest,
+        *,
+        authorized_property_id: Optional[str] = None,
+    ) -> TtvcImportResponse:
+        effective_property_id = self._resolve_property_id(
+            payload.property_id, authorized_property_id
+        )
         validation = self.validate_ttvc_rows(
             TtvcValidateRequest(
-                property_id=payload.property_id,
+                property_id=effective_property_id,
                 file_name=payload.file_name,
                 file_hash=payload.file_hash,
                 headers=payload.headers,
                 is_matrix_format=payload.is_matrix_format,
                 rows=payload.rows,
-            )
+            ),
+            authorized_property_id=effective_property_id,
         )
 
         if not payload.skip_invalid and validation.invalid_count > 0:
@@ -299,14 +367,14 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
         for row in validation.valid_rows:
             if row.quantity is not None:
                 fp = (
-                    payload.property_id,
+                    effective_property_id,
                     row.period,
                     row.category.lower(),
                     (row.unit or "").lower(),
                     round(row.quantity, 4),
                 )
                 self._imported_fingerprints.add(fp)
-            self._imported_ttvc_rows.append((payload.property_id, row))
+            self._imported_ttvc_rows.append((effective_property_id, row))
 
         error_summary: List[TtvcRowIssue] = []
         for bad_row in validation.invalid_rows:
@@ -314,7 +382,7 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
 
         job = TtvcImportResponse(
             import_job_id=str(uuid.uuid4()),
-            property_id=payload.property_id,
+            property_id=effective_property_id,
             file_name=payload.file_name,
             file_hash=payload.file_hash,
             status="completed",

@@ -1,34 +1,74 @@
-import React, { useState } from "react";
-import { History as HistoryIcon, Plus, X, Save } from "lucide-react";
-import { useVerifier } from "../../context/VerifierContext";
+import React, { useEffect, useMemo, useState } from "react";
+import { History as HistoryIcon, Plus, X, Save, RefreshCw } from "lucide-react";
+import { api } from "../../api";
 
-const actionStyle = (action) => {
-  if (action.startsWith("Returned")) return "text-warm-copper bg-warm-copper/10 border-warm-copper/20";
-  if (action.startsWith("Query")) return "text-sunset-gold bg-sunset-gold/10 border-sunset-gold/20";
-  if (action.startsWith("Manual")) return "text-white-text bg-white/10 border-white/20";
+const actionStyle = (action = "") => {
+  const a = action.toLowerCase();
+  if (a.startsWith("return")) return "text-warm-copper bg-warm-copper/10 border-warm-copper/20";
+  if (a.startsWith("query")) return "text-sunset-gold bg-sunset-gold/10 border-sunset-gold/20";
+  if (a.startsWith("manual")) return "text-white-text bg-white/10 border-white/20";
   return "text-electric-emerald bg-electric-emerald/10 border-electric-emerald/20";
 };
 
 export default function History() {
-  const { auditLog, submissions, addNote } = useVerifier();
+  const [entries, setEntries] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [subId, setSubId] = useState(submissions[0]?.id || "");
+  const [entityId, setEntityId] = useState("");
+  const [entityType, setEntityType] = useState("evidence");
+  const [action, setAction] = useState("manual_note");
   const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  // READ with search
-  const q = search.trim().toLowerCase();
-  const visible = auditLog.filter(
-    (e) => !q || [e.property, e.month, e.action, e.notes].some((v) => (v || "").toLowerCase().includes(q))
-  );
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setEntries(await api.getAudit());
+    } catch (e) {
+      setError(e.message || "Failed to load audit trail");
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  // CREATE (append a new note)
-  const handleSave = (e) => {
+  useEffect(() => {
+    load();
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter((e) =>
+      [e.entity_type, e.entity_id, e.action, e.actor_id, e.notes]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }, [entries, search]);
+
+  const handleSave = async (e) => {
     e.preventDefault();
-    if (!notes.trim()) return;
-    addNote(subId, notes.trim());
-    setNotes("");
-    setIsModalOpen(false);
+    if (!notes.trim() || !entityId.trim()) return;
+    setBusy(true);
+    try {
+      await api.addAudit({
+        entity_type: entityType,
+        entity_id: entityId.trim(),
+        action,
+        actor_id: "verifier",
+        notes: notes.trim(),
+      });
+      setNotes("");
+      setEntityId("");
+      setIsModalOpen(false);
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -39,22 +79,36 @@ export default function History() {
             <HistoryIcon className="text-electric-emerald" size={24} /> Verification audit trail
           </h2>
           <p className="text-soft-glass text-sm max-w-xl">
-            Append-only. You can add notes, but entries can never be edited or deleted, so to correct a mistake you add a
-            new note. Each entry is linked to the one before it with a SHA-256 hash.
+            Append-only. You can add notes, but entries can never be edited or deleted. Each entry is stored
+            in the verifier store and mirrored to the database audit log.
           </p>
         </div>
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="bg-electric-emerald text-midnight font-bold px-4 py-2 rounded-lg text-sm hover:bg-luminous-mint transition flex items-center gap-2"
-        >
-          <Plus size={16} /> Add note
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={load}
+            className="px-3 py-2 rounded-lg border border-white/10 text-xs text-soft-glass hover:bg-white/5 flex items-center gap-1"
+          >
+            <RefreshCw size={13} /> Refresh
+          </button>
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="bg-electric-emerald text-midnight font-bold px-4 py-2 rounded-lg text-sm hover:bg-luminous-mint transition flex items-center gap-2"
+          >
+            <Plus size={16} /> Add note
+          </button>
+        </div>
       </div>
+
+      {error && (
+        <div className="mb-4 rounded-xl p-3 border border-warm-copper/30 bg-warm-copper/10 text-xs text-warm-copper">
+          {error}
+        </div>
+      )}
 
       <input
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by property, month, action or note..."
+        placeholder="Search by entity, action, actor or note..."
         className="w-full mb-4 bg-midnight border border-white/10 rounded-lg px-4 py-2 text-sm text-white-text focus:outline-none focus:border-electric-emerald placeholder-soft-glass/50"
       />
 
@@ -63,32 +117,43 @@ export default function History() {
           <thead className="text-[11px] text-soft-glass uppercase tracking-wider border-b border-white/10 bg-forest-shadow/50">
             <tr>
               <th className="p-4 font-medium">Time</th>
-              <th className="p-4 font-medium">Property</th>
-              <th className="p-4 font-medium">Month</th>
+              <th className="p-4 font-medium">Entity</th>
+              <th className="p-4 font-medium">ID</th>
               <th className="p-4 font-medium">Action</th>
+              <th className="p-4 font-medium">Actor</th>
               <th className="p-4 font-medium">Notes</th>
-              <th className="p-4 font-medium">Entry hash</th>
             </tr>
           </thead>
           <tbody>
-            {visible.map((e) => (
-              <tr key={e.id} className="border-b border-white/5 hover:bg-white/5 transition-colors text-xs">
-                <td className="p-4 text-soft-glass whitespace-nowrap">{new Date(e.time).toLocaleString()}</td>
-                <td className="p-4 font-medium text-white-text">{e.property}</td>
-                <td className="p-4 text-soft-glass">{e.month}</td>
-                <td className="p-4">
-                  <span className={`px-2.5 py-1 rounded-full text-[10px] border whitespace-nowrap ${actionStyle(e.action)}`}>{e.action}</span>
-                </td>
-                <td className="p-4 text-soft-glass max-w-[240px]">{e.notes || "—"}</td>
-                <td className="p-4 font-mono text-[10px] text-soft-glass" title={e.hash || "Older entry, not chained"}>
-                  {e.hash ? e.hash.slice(0, 10) + "…" : "—"}
-                </td>
-              </tr>
-            ))}
-            {visible.length === 0 && (
+            {loading ? (
               <tr>
-                <td colSpan={6} className="p-6 text-center text-soft-glass text-xs">No entries match your search.</td>
+                <td colSpan={6} className="p-6 text-center text-soft-glass text-xs">Loading…</td>
               </tr>
+            ) : filtered.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="p-6 text-center text-soft-glass text-xs">
+                  No audit entries yet. Approve/query in the Queue or add a note.
+                </td>
+              </tr>
+            ) : (
+              filtered.map((e) => (
+                <tr key={e.id} className="border-b border-white/5 hover:bg-white/5 transition-colors text-xs">
+                  <td className="p-4 text-soft-glass whitespace-nowrap">
+                    {e.created_at ? new Date(e.created_at).toLocaleString() : "—"}
+                  </td>
+                  <td className="p-4 text-soft-glass">{e.entity_type}</td>
+                  <td className="p-4 font-mono text-[10px] text-soft-glass max-w-[140px] truncate" title={e.entity_id}>
+                    {e.entity_id}
+                  </td>
+                  <td className="p-4">
+                    <span className={`px-2.5 py-1 rounded-full text-[10px] border whitespace-nowrap ${actionStyle(e.action)}`}>
+                      {e.action}
+                    </span>
+                  </td>
+                  <td className="p-4 text-soft-glass">{e.actor_id}</td>
+                  <td className="p-4 text-soft-glass max-w-[260px]">{e.notes || "—"}</td>
+                </tr>
+              ))
             )}
           </tbody>
         </table>
@@ -99,19 +164,44 @@ export default function History() {
           <div className="glass-panel w-full max-w-md rounded-xl p-6 shadow-2xl border border-white/20">
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-bold text-white-text">Add audit note</h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-soft-glass hover:text-white"><X size={18} /></button>
+              <button onClick={() => setIsModalOpen(false)} className="text-soft-glass hover:text-white">
+                <X size={18} />
+              </button>
             </div>
             <form onSubmit={handleSave} className="space-y-4">
               <div>
-                <label className="text-xs text-soft-glass block mb-1">Submission</label>
+                <label className="text-xs text-soft-glass block mb-1">Entity type</label>
                 <select
-                  value={subId}
-                  onChange={(e) => setSubId(e.target.value)}
+                  value={entityType}
+                  onChange={(e) => setEntityType(e.target.value)}
                   className="w-full bg-midnight border border-white/10 rounded-md px-3 py-2 text-sm text-white-text focus:border-electric-emerald outline-none"
                 >
-                  {submissions.map((s) => (
-                    <option key={s.id} value={s.id}>{s.id} · {s.property} · {s.month}</option>
-                  ))}
+                  <option value="evidence">evidence</option>
+                  <option value="batch">batch</option>
+                  <option value="statement">statement</option>
+                  <option value="checklist">checklist</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs text-soft-glass block mb-1">Entity ID (SHA-256 / batch_id / statement id)</label>
+                <input
+                  value={entityId}
+                  onChange={(e) => setEntityId(e.target.value)}
+                  className="w-full bg-midnight border border-white/10 rounded-md px-3 py-2 text-sm text-white-text focus:border-electric-emerald outline-none"
+                  placeholder="e.g. sha256 or statement id"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-soft-glass block mb-1">Action</label>
+                <select
+                  value={action}
+                  onChange={(e) => setAction(e.target.value)}
+                  className="w-full bg-midnight border border-white/10 rounded-md px-3 py-2 text-sm text-white-text focus:border-electric-emerald outline-none"
+                >
+                  <option value="manual_note">manual_note</option>
+                  <option value="approved">approved</option>
+                  <option value="returned">returned</option>
+                  <option value="query">query</option>
                 </select>
               </div>
               <div>
@@ -125,8 +215,18 @@ export default function History() {
                 />
               </div>
               <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-white/10">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 rounded-md border border-white/10 text-sm text-soft-glass hover:bg-white/5">Cancel</button>
-                <button type="submit" className="px-4 py-2 rounded-md bg-electric-emerald text-midnight font-bold text-sm hover:bg-luminous-mint flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-4 py-2 rounded-md border border-white/10 text-sm text-soft-glass hover:bg-white/5"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-4 py-2 rounded-md bg-electric-emerald text-midnight font-bold text-sm hover:bg-luminous-mint flex items-center gap-2 disabled:opacity-40"
+                >
                   <Save size={16} /> Save
                 </button>
               </div>

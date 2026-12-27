@@ -1,5 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Plus, Trash2, CheckCircle2, Circle, ClipboardList, Edit2, Save, X } from "lucide-react";
+import { api } from "../../api";
+
+const STORAGE_KEY = "project-arrow-verifier-checklist-v1";
 
 const INITIAL_CHECKLIST = [
   { id: 1, task: "Verify electricity meter readings against bill", completed: true },
@@ -8,11 +11,31 @@ const INITIAL_CHECKLIST = [
   { id: 4, task: "Validate water extraction limits (NWSDB)", completed: false },
 ];
 
+function loadItems() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return INITIAL_CHECKLIST;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length ? parsed : INITIAL_CHECKLIST;
+  } catch {
+    return INITIAL_CHECKLIST;
+  }
+}
+
 export default function CertificationChecklist() {
-  const [items, setItems] = useState(INITIAL_CHECKLIST);
+  const [items, setItems] = useState(loadItems);
   const [newTask, setNewTask] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [editText, setEditText] = useState("");
+
+  // persist every change
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    } catch {
+      /* ignore quota errors */
+    }
+  }, [items]);
 
   // CREATE
   const handleAddTask = (e) => {
@@ -22,13 +45,29 @@ export default function CertificationChecklist() {
     setNewTask("");
   };
 
-  // UPDATE (tick / untick)
+  // UPDATE (tick / untick) + audit (optional)
   const toggleItem = (id) => {
+    const target = items.find((i) => i.id === id);
+    const nextCompleted = !target?.completed;
     setItems(items.map((item) => (item.id === id ? { ...item, completed: !item.completed } : item)));
+
+    // Fire-and-forget audit (does not block UI if backend offline)
+    api
+      .addAudit({
+        entity_type: "checklist",
+        entity_id: String(id),
+        action: nextCompleted ? "checklist_checked" : "checklist_unchecked",
+        actor_id: "verifier",
+        notes: target?.task || "",
+      })
+      .catch(() => {});
   };
 
   // UPDATE (edit text)
-  const startEdit = (item) => { setEditingId(item.id); setEditText(item.task); };
+  const startEdit = (item) => {
+    setEditingId(item.id);
+    setEditText(item.task);
+  };
   const saveEdit = () => {
     if (editText.trim()) {
       setItems(items.map((item) => (item.id === editingId ? { ...item, task: editText.trim() } : item)));
@@ -37,9 +76,7 @@ export default function CertificationChecklist() {
   };
 
   // DELETE
-  const deleteItem = (id) => {
-    setItems(items.filter((item) => item.id !== id));
-  };
+  const deleteItem = (id) => setItems(items.filter((item) => item.id !== id));
 
   const completedCount = items.filter((i) => i.completed).length;
   const progressPercent = items.length === 0 ? 0 : Math.round((completedCount / items.length) * 100);
@@ -114,21 +151,36 @@ export default function CertificationChecklist() {
                       autoFocus
                       value={editText}
                       onChange={(e) => setEditText(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Enter") saveEdit(); if (e.key === "Escape") setEditingId(null); }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") saveEdit();
+                        if (e.key === "Escape") setEditingId(null);
+                      }}
                       className="flex-1 bg-midnight border border-white/10 rounded-md px-3 py-1.5 text-sm text-white-text focus:outline-none focus:border-electric-emerald"
                     />
-                    <button onClick={saveEdit} title="Save" className="text-electric-emerald p-1"><Save size={16} /></button>
-                    <button onClick={() => setEditingId(null)} title="Cancel" className="text-soft-glass p-1"><X size={16} /></button>
+                    <button onClick={saveEdit} title="Save" className="text-electric-emerald p-1">
+                      <Save size={16} />
+                    </button>
+                    <button onClick={() => setEditingId(null)} title="Cancel" className="text-soft-glass p-1">
+                      <X size={16} />
+                    </button>
                   </>
                 ) : (
                   <>
                     <span className={`flex-1 text-sm ${item.completed ? "text-soft-glass line-through" : "text-white-text"}`}>
                       {item.task}
                     </span>
-                    <button onClick={() => startEdit(item)} title="Edit" className="text-soft-glass hover:text-electric-emerald transition-colors p-1">
+                    <button
+                      onClick={() => startEdit(item)}
+                      title="Edit"
+                      className="text-soft-glass hover:text-electric-emerald transition-colors p-1"
+                    >
                       <Edit2 size={16} />
                     </button>
-                    <button onClick={() => deleteItem(item.id)} title="Delete" className="text-soft-glass hover:text-warm-copper transition-colors p-1">
+                    <button
+                      onClick={() => deleteItem(item.id)}
+                      title="Delete"
+                      className="text-soft-glass hover:text-warm-copper transition-colors p-1"
+                    >
                       <Trash2 size={16} />
                     </button>
                   </>

@@ -44,10 +44,11 @@ class EmailIngestRequest(BaseModel):
     """Structured JSON webhook payload representing an incoming utility bill email."""
 
     property_id: str = Field(
-        default="prop-cinnamon-wild-yala",
+        ...,
         min_length=1,
         max_length=64,
-        examples=["prop-cinnamon-wild-yala"],
+        description="Explicit authorized target property identifier (no hardcoded default).",
+        examples=["prop-yala-001"],
     )
     sender: str = Field(..., min_length=3, max_length=255, examples=["ebill@ceb.lk"])
     subject: str = Field(
@@ -81,6 +82,11 @@ class EmailIngestRecord(BaseModel):
     content_type: str
     file_size_bytes: int = Field(..., ge=0)
     file_hash: str = Field(..., min_length=64, max_length=64, description="SHA-256 hex digest.")
+    evidence_ref: str = Field(
+        ...,
+        min_length=1,
+        description="Retrievable reference to the persisted original attachment bytes.",
+    )
     detected_bill_type: DetectedBillType
     status: EmailIngestStatus = Field(default=EmailIngestStatus.PENDING_REVIEW)
     is_duplicate: bool = Field(default=False)

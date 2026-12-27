@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import {
   Camera,
   Upload,
@@ -16,6 +16,14 @@ import {
 import { DocumentType, DraftExtractionResult, ImageQualityAssessment } from '../types/ocr';
 import { extractBill } from '../services/api';
 import { enqueueBill } from '../services/offlineQueue';
+import {
+  DEFAULT_CROP_RECT,
+  DEFAULT_TRANSFORM_STATE,
+  exportTransformedImage,
+  hasActiveTransform,
+  ImageTransformState,
+} from '../utils/imageTransform';
+import { BillImageEditor } from './ocr/BillImageEditor';
 
 interface BillCaptureProps {
   isOnline: boolean;
@@ -45,6 +53,10 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
   const [dragActive, setDragActive] = useState<boolean>(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [transform, setTransform] = useState<ImageTransformState>({
+    ...DEFAULT_TRANSFORM_STATE,
+    crop: { ...DEFAULT_CROP_RECT },
+  });
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [qualityWarning, setQualityWarning] = useState<ImageQualityAssessment | null>(null);
@@ -52,6 +64,11 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const loadedImgRef = useRef<HTMLImageElement | null>(null);
+
+  const handleImageLoaded = useCallback((img: HTMLImageElement) => {
+    loadedImgRef.current = img;
+  }, []);
 
   const handleFileChange = (file: File) => {
     setError(null);
@@ -68,7 +85,9 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
       return;
     }
 
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
     setSelectedFile(file);
+    setTransform({ ...DEFAULT_TRANSFORM_STATE, crop: { ...DEFAULT_CROP_RECT } });
     const objectUrl = URL.createObjectURL(file);
     setPreviewUrl(objectUrl);
   };
@@ -98,15 +117,35 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
     setLoading(true);
     setError(null);
 
+    // Export rotated/de-skewed/cropped image blob if edits were applied
+    let fileToUpload: File = selectedFile;
+    let finalPreviewUrl: string = previewUrl || '';
+
+    if (loadedImgRef.current && hasActiveTransform(transform)) {
+      try {
+        const exported = await exportTransformedImage(
+          loadedImgRef.current,
+          transform,
+          selectedFile,
+        );
+        fileToUpload = exported.file;
+        finalPreviewUrl = exported.previewUrl;
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Failed to prepare edited bill image.');
+        setLoading(false);
+        return;
+      }
+    }
+
     // If offline, store directly in IndexedDB queue (no backend call needed)
     if (!isOnline) {
       try {
-        await enqueueBill(selectedFile, selectedFile.name, selectedType);
+        await enqueueBill(fileToUpload, fileToUpload.name, selectedType);
         setOfflineSaved(true);
         setLoading(false);
         onQueued();
-      } catch (err: any) {
-        setError(err.message || 'Failed to save bill offline.');
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Failed to save bill offline.');
         setLoading(false);
       }
       return;
@@ -117,23 +156,23 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
 
     // Send to FastAPI microservice
     try {
-      const draft = await extractBill(selectedFile, selectedType, selectedFile.name);
+      const draft = await extractBill(fileToUpload, selectedType, fileToUpload.name);
       if (draft.quality_assessment && draft.quality_assessment.warnings?.length > 0) {
         setQualityWarning(draft.quality_assessment);
       }
       setLoading(false);
       onExtractionEnd?.();
-      onDraftReady(draft, previewUrl || '');
-    } catch (err: any) {
+      onDraftReady(draft, finalPreviewUrl);
+    } catch (err: unknown) {
       onExtractionEnd?.();
       // If network fails during the request, offer to enqueue offline
       try {
-        await enqueueBill(selectedFile, selectedFile.name, selectedType);
+        await enqueueBill(fileToUpload, fileToUpload.name, selectedType);
         setOfflineSaved(true);
         setError('Backend unreachable. Bill has been saved to offline queue for automatic sync.');
         onQueued();
       } catch {
-        setError(err.message || 'OCR extraction failed.');
+        setError(err instanceof Error ? err.message : 'OCR extraction failed.');
       }
       setLoading(false);
     }
@@ -141,14 +180,18 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
 
   const clearSelection = () => {
     setSelectedFile(null);
+    loadedImgRef.current = null;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
+    setTransform({ ...DEFAULT_TRANSFORM_STATE, crop: { ...DEFAULT_CROP_RECT } });
     setQualityWarning(null);
     setError(null);
     setOfflineSaved(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (cameraInputRef.current) cameraInputRef.current.value = '';
   };
+
+  const edited = hasActiveTransform(transform);
 
   return (
     <div className="bg-brand-forest-deep border border-brand-teal-mountain/40 rounded-2xl p-6 shadow-2xl relative overflow-hidden backdrop-blur-sm">
@@ -165,7 +208,7 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
             </h2>
           </div>
           <p className="text-xs text-brand-seaglass/70 mt-1">
-            Select the bill type, then upload or photograph it to digitise the figures.
+            Select the bill type, upload or photograph it, optionally rotate/crop/de-skew, and scan.
           </p>
         </div>
 
@@ -196,9 +239,9 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
         </div>
       </div>
 
-      {/* Upload Zone / Preview */}
+      {/* Upload Zone / Canvas Preview Editor */}
       <div className="mt-6">
-        {!previewUrl ? (
+        {!previewUrl || !selectedFile ? (
           <div
             onDragEnter={handleDrag}
             onDragLeave={handleDrag}
@@ -219,7 +262,7 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
               Drop your bill image here, or <span className="text-brand-emerald-electric underline underline-offset-4">browse</span>
             </h3>
             <p className="text-xs text-brand-seaglass/60 mt-2 max-w-sm">
-              Supports CEB, LECO, NWSDB, and LPG receipts (JPEG, PNG, WebP up to 15MB). Automatic de-skewing & CLAHE applied.
+              Supports CEB, LECO, NWSDB, and LPG receipts (JPEG, PNG, WebP up to 15MB). Crop, rotate, and straighten before scanning.
             </p>
 
             {/* Mobile / Direct Camera Option */}
@@ -266,32 +309,32 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
             />
           </div>
         ) : (
-          /* Preview Mode */
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-            <div className="md:col-span-5 bg-brand-midnight/90 border border-brand-teal-mountain/50 rounded-xl p-3 flex flex-col items-center justify-center relative overflow-hidden group">
-              <img
-                src={previewUrl}
-                alt="Captured Bill Preview"
-                className="max-h-80 w-auto object-contain rounded-lg shadow-inner"
+          /* Interactive Crop / Rotate / De-skew Preview Mode */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-6">
+              <BillImageEditor
+                sourceUrl={previewUrl}
+                fileName={selectedFile.name}
+                fileSizeBytes={selectedFile.size}
+                transform={transform}
+                onTransformChange={setTransform}
+                onImageLoaded={handleImageLoaded}
+                disabled={loading}
               />
-              <div className="w-full flex items-center justify-between text-[11px] text-brand-seaglass/70 mt-2 px-1">
-                <span className="truncate max-w-[180px]">{selectedFile?.name}</span>
-                <span>{selectedFile ? `${(selectedFile.size / 1024).toFixed(0)} KB` : ''}</span>
-              </div>
             </div>
 
-            <div className="md:col-span-7 flex flex-col justify-between h-full space-y-4">
+            <div className="lg:col-span-6 flex flex-col justify-between h-full space-y-4">
               <div>
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-teal-atmospheric/60 border border-brand-teal-mountain text-xs text-brand-emerald-mint">
                   <ImageIcon className="w-3.5 h-3.5" />
-                  <span>Ready for OCR Analysis ({DOCUMENT_TYPES.find((d) => d.id === selectedType)?.label})</span>
+                  <span>Ready to Scan ({DOCUMENT_TYPES.find((d) => d.id === selectedType)?.label})</span>
                 </div>
 
                 <h4 className="text-lg font-semibold text-brand-white mt-3">
-                  Inspect & Digitise Bill
+                  Adjust & Scan Utility Bill
                 </h4>
                 <p className="text-xs text-brand-seaglass/70 mt-1 leading-relaxed">
-                  Review the image, then click <strong className="text-brand-white">Extract & Verify Text</strong> to read and confirm the figures before they are accepted into the system.
+                  Use the rotation, fine tilt de-skew slider (<span className="font-mono text-brand-white">-15° to +15°</span>), and crop box on the left to straighten tilted photos before scanning. Click <strong className="text-brand-white">{edited ? 'Apply & Scan' : 'Extract & Verify Text'}</strong> to digitise and verify the figures.
                 </p>
 
                 {/* Quality Warning Pill if any */}
@@ -317,7 +360,7 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
                       Offline Mode Active
                     </div>
                     <p className="text-[11px] text-brand-seaglass/80 mt-1">
-                      You are currently offline. Clicking "Capture & Queue" will store this bill in local IndexedDB storage and auto-sync as soon as your connection is restored.
+                      You are currently offline. Your adjusted bill image will be saved on this device and synced automatically once connectivity returns.
                     </p>
                   </div>
                 )}
@@ -367,12 +410,12 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
                   ) : isOnline ? (
                     <>
                       <Zap className="w-4 h-4 fill-current" />
-                      <span>Extract & Verify Text</span>
+                      <span>{edited ? 'Apply & Scan' : 'Extract & Verify Text'}</span>
                     </>
                   ) : (
                     <>
                       <HardDriveDownload className="w-4 h-4" />
-                      <span>Save to Offline Queue</span>
+                      <span>{edited ? 'Apply & Save Offline' : 'Save to Offline Queue'}</span>
                     </>
                   )}
                 </button>

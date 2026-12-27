@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import {
   FileSpreadsheet,
   Upload,
@@ -11,11 +11,17 @@ import {
   ShieldCheck,
   XCircle,
   Layers,
+  RefreshCw,
 } from 'lucide-react';
 import { parseSpreadsheetFile, ParsedSheetData } from '../utils/spreadsheetParser';
 import { computeSha256 } from '../services/ledgerStore';
 import { DEFAULT_PROPERTY_ID } from '../services/waterService';
-import { importTtvcRows, validateTtvcRows } from '../services/lpgTtvcService';
+import {
+  countPendingTtvcImports,
+  importTtvcRows,
+  syncPendingTtvcImports,
+  validateTtvcRows,
+} from '../services/lpgTtvcService';
 import {
   TtvcImportResponse,
   TtvcRawRowInput,
@@ -375,8 +381,42 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({
   const [importing, setImporting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [importOutcome, setImportOutcome] = useState<TtvcImportResponse | null>(null);
+  const [pendingJobsCount, setPendingJobsCount] = useState<number>(() =>
+    countPendingTtvcImports(propertyId),
+  );
+  const [syncingPendingJobs, setSyncingPendingJobs] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const refreshPendingJobsCount = useCallback(() => {
+    setPendingJobsCount(countPendingTtvcImports(propertyId));
+  }, [propertyId]);
+
+  const handleSyncPendingJobs = useCallback(async () => {
+    if (!isOnline) return;
+    setSyncingPendingJobs(true);
+    setError(null);
+    try {
+      const result = await syncPendingTtvcImports({ propertyId, isOnline: true });
+      refreshPendingJobsCount();
+      if (result.failed > 0 && result.errors.length > 0) {
+        setError(
+          `Could not sync ${result.failed} queued TTVC import ${result.failed === 1 ? 'batch' : 'batches'}: ${result.errors[0].message}`,
+        );
+      }
+      if (result.synced > 0) {
+        onImported?.();
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to sync pending TTVC imports.');
+    } finally {
+      setSyncingPendingJobs(false);
+    }
+  }, [propertyId, isOnline, refreshPendingJobsCount, onImported]);
+
+  useEffect(() => {
+    refreshPendingJobsCount();
+  }, [refreshPendingJobsCount]);
 
   const displayedRows = useMemo(() => {
     if (!validation) return [];
@@ -570,9 +610,12 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({
           rows: rawRows,
         },
         isOnline,
+        pendingJobId:
+          importOutcome?.status === 'pending' ? importOutcome.import_job_id : undefined,
       });
 
       setImportOutcome(outcome);
+      refreshPendingJobsCount();
       onImported?.();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to import rows into ledger.');
@@ -613,6 +656,28 @@ export const ExcelImport: React.FC<ExcelImportProps> = ({
           </button>
         )}
       </div>
+
+      {/* Pending Queued TTVC Batches Banner */}
+      {pendingJobsCount > 0 && (
+        <div className="p-3.5 rounded-xl bg-brand-forest-shadow/80 border border-brand-gold-sunset/40 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-brand-gold-sunset">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+            <span>
+              {pendingJobsCount} queued TTVC import{' '}
+              {pendingJobsCount === 1 ? 'batch is' : 'batches are'} awaiting server confirmation.
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={!isOnline || syncingPendingJobs}
+            onClick={handleSyncPendingJobs}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-emerald-electric text-brand-midnight hover:bg-brand-emerald-fresh disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingPendingJobs ? 'animate-spin' : ''}`} />
+            <span>{syncingPendingJobs ? 'Syncing…' : 'Sync Pending Batches'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Upload Dropzone */}
       {!selectedFile && (

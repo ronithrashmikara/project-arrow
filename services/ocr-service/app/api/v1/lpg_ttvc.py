@@ -10,8 +10,9 @@ Enforces authenticated property membership across all four operations:
 from dataclasses import dataclass
 from functools import lru_cache
 import os
+import re
 from typing import Annotated, FrozenSet, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.lpg_ttvc.repository import (
     LpgTtvcAuthorizationError,
@@ -28,7 +29,9 @@ from app.schemas.lpg_ttvc import (
     TtvcValidateResponse,
 )
 
-DEFAULT_DEV_AUTH_PROPERTY_ID = "prop-cinnamon-wild-yala"
+LPG_TTVC_DEMO_MODE_ENV = "LPG_TTVC_DEMO_MODE"
+LPG_TTVC_DEMO_PROPERTY_ID_ENV = "LPG_TTVC_DEMO_PROPERTY_ID"
+_PERIOD_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?$")
 
 router = APIRouter(tags=["LPG & TTVC Import"])
 
@@ -50,10 +53,15 @@ class AuthenticatedPropertyContext:
             )
         if requested_property_id is not None:
             cleaned = requested_property_id.strip()
-            if not cleaned or cleaned not in self.allowed_property_ids:
+            if not cleaned:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="property_id filter cannot be blank.",
+                )
+            if cleaned not in self.allowed_property_ids:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Access denied for property '{requested_property_id}'.",
+                    detail=f"Access denied for property '{cleaned}'.",
                 )
             return frozenset({cleaned})
         return self.allowed_property_ids
@@ -66,10 +74,15 @@ class AuthenticatedPropertyContext:
             )
         if requested_property_id is not None:
             cleaned = requested_property_id.strip()
-            if not cleaned or cleaned not in self.allowed_property_ids:
+            if not cleaned:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="property_id cannot be blank.",
+                )
+            if cleaned not in self.allowed_property_ids:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Access denied for property '{requested_property_id}'.",
+                    detail=f"Access denied for property '{cleaned}'.",
                 )
             return cleaned
 
@@ -85,26 +98,72 @@ class AuthenticatedPropertyContext:
         )
 
 
-def get_lpg_ttvc_auth_context() -> AuthenticatedPropertyContext:
-    """Injectable auth dependency resolving authorized property memberships.
+def _is_explicit_demo_mode_enabled() -> bool:
+    """Demo mode is strictly OFF by default and requires explicit 'true' opt-in."""
+    return os.getenv(LPG_TTVC_DEMO_MODE_ENV, "").strip().lower() == "true"
 
-    Override via FastAPI `dependency_overrides` in production/tests to bind
-    authenticated JWT/session memberships from `property_users`.
+
+def get_lpg_ttvc_auth_context(request: Request) -> AuthenticatedPropertyContext:
+    """Injectable auth dependency resolving verified property memberships.
+
+    Fails closed with HTTP 401 Unauthorized unless either:
+    1. Production auth middleware / FastAPI `dependency_overrides` binds verified
+       JWT/session memberships from `property_users`, OR
+    2. Explicit opt-in demo mode is enabled (`LPG_TTVC_DEMO_MODE=true` AND
+       `LPG_TTVC_DEMO_PROPERTY_ID` is non-empty) and no unverified or malformed
+       auth/identity headers are present on the request.
+
+    Never falls back to a shared default identity and never trusts raw client headers.
     """
-    raw_allowed = os.getenv("LPG_TTVC_AUTH_PROPERTY_IDS", "").strip()
-    if raw_allowed:
-        memberships = frozenset(p.strip() for p in raw_allowed.split(",") if p.strip())
-    else:
-        memberships = frozenset(
-            {os.getenv("DEFAULT_AUTH_PROPERTY_ID", DEFAULT_DEV_AUTH_PROPERTY_ID).strip()}
+    auth_header = request.headers.get("authorization")
+    if auth_header is not None:
+        stripped_auth = auth_header.strip()
+        if not stripped_auth:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authorization header cannot be blank.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        parts = stripped_auth.split(None, 1)
+        if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Malformed Authorization header. Expected 'Bearer <token>'.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unable to verify bearer credentials. Configure authenticated session verification.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
-    default_prop = next(iter(memberships)) if len(memberships) == 1 else None
-    return AuthenticatedPropertyContext(
-        user_id="dev-rep-local",
-        role="representative",
-        allowed_property_ids=memberships,
-        default_property_id=default_prop,
+    for header_name in ("x-user-id", "x-property-memberships", "x-property-id"):
+        if header_name in request.headers:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Unverified identity headers are not accepted. Authentication required.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    if _is_explicit_demo_mode_enabled():
+        demo_property_id = os.getenv(LPG_TTVC_DEMO_PROPERTY_ID_ENV, "").strip()
+        if not demo_property_id:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Demo mode requires LPG_TTVC_DEMO_PROPERTY_ID to be explicitly configured.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return AuthenticatedPropertyContext(
+            user_id="demo-rep-local",
+            role="demo_representative",
+            allowed_property_ids=frozenset({demo_property_id}),
+            default_property_id=demo_property_id,
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required to access LPG & TTVC endpoints.",
+        headers={"WWW-Authenticate": "Bearer"},
     )
 
 
@@ -130,15 +189,28 @@ def list_lpg_entries(
 ) -> List[LpgEntryResponse]:
     """List recorded LPG cylinder entries scoped to authenticated property memberships."""
     allowed_scope = auth.resolve_read_scope(property_id)
+    cleaned_period: Optional[str] = None
+    if period is not None:
+        cleaned_period = period.strip()
+        if not cleaned_period or not _PERIOD_PATTERN.match(cleaned_period):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="period filter must use YYYY-MM or YYYY-MM-DD format.",
+            )
     try:
         return repo.list_lpg_entries(
             property_id=property_id.strip() if property_id else None,
             allowed_property_ids=allowed_scope,
-            period=period,
+            period=cleaned_period,
         )
     except LpgTtvcAuthorizationError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except LpgTtvcValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
         ) from exc
 
@@ -178,6 +250,11 @@ def validate_ttvc_import(
     except LpgTtvcAuthorizationError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except LpgTtvcValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
         ) from exc
 

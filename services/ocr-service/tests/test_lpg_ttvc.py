@@ -1,14 +1,23 @@
 """Unit and FastAPI TestClient tests for LPG Cylinder Entry & TTVC Excel Import."""
 
+from datetime import date
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.lpg_ttvc import (
     AuthenticatedPropertyContext,
+    LPG_TTVC_DEMO_MODE_ENV,
+    LPG_TTVC_DEMO_PROPERTY_ID_ENV,
     get_lpg_ttvc_auth_context,
     get_lpg_ttvc_repository,
 )
-from app.lpg_ttvc.repository import InMemoryLpgTtvcRepository, normalize_period_string
+from app.lpg_ttvc.repository import (
+    InMemoryLpgTtvcRepository,
+    LpgTtvcValidationError,
+    normalize_period_string,
+)
 from app.main import app
+from app.schemas.lpg_ttvc import LpgEntryCreate
 
 
 def _make_auth(
@@ -448,5 +457,264 @@ def test_lpg_ttvc_two_property_isolation_across_all_four_operations():
         )
         assert r_b_val.status_code == 200
         assert r_b_val.json()["valid_count"] == 1
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_lpg_ttvc_fail_closed_rejects_anonymous_requests_across_all_four_routes(monkeypatch):
+    """Default TestClient with NO auth override must fail closed (401) on all 4 endpoints."""
+    monkeypatch.delenv(LPG_TTVC_DEMO_MODE_ENV, raising=False)
+    monkeypatch.delenv(LPG_TTVC_DEMO_PROPERTY_ID_ENV, raising=False)
+
+    repo = InMemoryLpgTtvcRepository()
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_lpg_ttvc_repository] = lambda: repo
+    client = TestClient(app)
+
+    ttvc_row = {
+        "row_number": 2,
+        "period": "2026-10",
+        "category": "Utilities · Electricity",
+        "quantity": 1500,
+        "unit": "kWh",
+    }
+
+    try:
+        # 1. GET /api/v1/lpg/entries (unfiltered & filtered) -> 401
+        assert client.get("/api/v1/lpg/entries").status_code == 401
+        assert client.get("/api/v1/lpg/entries?property_id=prop-cinnamon-wild-yala").status_code == 401
+
+        # 2. POST /api/v1/lpg/entries -> 401
+        assert (
+            client.post(
+                "/api/v1/lpg/entries",
+                json={
+                    "property_id": "prop-cinnamon-wild-yala",
+                    "period": "2026-10-01",
+                    "cylinder_size_kg": 37.5,
+                    "cylinder_count": 2,
+                },
+            ).status_code
+            == 401
+        )
+
+        # 3. POST /api/v1/ttvc/validate -> 401
+        assert (
+            client.post(
+                "/api/v1/ttvc/validate",
+                json={
+                    "property_id": "prop-cinnamon-wild-yala",
+                    "file_name": "workbook.xlsx",
+                    "headers": ["Period", "Category", "Quantity", "Unit"],
+                    "is_matrix_format": False,
+                    "rows": [ttvc_row],
+                },
+            ).status_code
+            == 401
+        )
+
+        # 4. POST /api/v1/ttvc/import -> 401
+        assert (
+            client.post(
+                "/api/v1/ttvc/import",
+                json={
+                    "property_id": "prop-cinnamon-wild-yala",
+                    "file_name": "workbook.xlsx",
+                    "headers": ["Period", "Category", "Quantity", "Unit"],
+                    "is_matrix_format": False,
+                    "skip_invalid": True,
+                    "rows": [ttvc_row],
+                },
+            ).status_code
+            == 401
+        )
+
+        # Zero entries persisted
+        assert repo.list_lpg_entries() == []
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_lpg_ttvc_fail_closed_rejects_blank_malformed_and_spoofed_headers(monkeypatch):
+    """Blank, malformed, or unverified identity headers must fail closed with 401."""
+    monkeypatch.delenv(LPG_TTVC_DEMO_MODE_ENV, raising=False)
+    monkeypatch.delenv(LPG_TTVC_DEMO_PROPERTY_ID_ENV, raising=False)
+
+    repo = InMemoryLpgTtvcRepository()
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_lpg_ttvc_repository] = lambda: repo
+    client = TestClient(app)
+
+    bad_headers = [
+        {"Authorization": ""},
+        {"Authorization": "   "},
+        {"Authorization": "Bearer "},
+        {"Authorization": "Basic dXNlcjpwYXNz"},
+        {"Authorization": "Bearer fake-token"},
+        {"X-User-Id": "   "},
+        {"X-User-Id": "spoofed-rep"},
+        {"X-Property-Memberships": "prop-hotel-a"},
+        {"X-Property-Id": "prop-hotel-a"},
+    ]
+
+    try:
+        for headers in bad_headers:
+            assert client.get("/api/v1/lpg/entries", headers=headers).status_code == 401
+            assert (
+                client.post(
+                    "/api/v1/ttvc/validate",
+                    headers=headers,
+                    json={
+                        "property_id": "prop-hotel-a",
+                        "file_name": "a.csv",
+                        "headers": ["Period", "Category", "Quantity"],
+                        "is_matrix_format": False,
+                        "rows": [],
+                    },
+                ).status_code
+                == 401
+            )
+
+        # Even with explicit demo mode enabled, malformed/unverified headers still fail closed
+        monkeypatch.setenv(LPG_TTVC_DEMO_MODE_ENV, "true")
+        monkeypatch.setenv(LPG_TTVC_DEMO_PROPERTY_ID_ENV, "prop-demo-only")
+        for headers in bad_headers:
+            assert client.get("/api/v1/lpg/entries", headers=headers).status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_lpg_ttvc_explicit_demo_mode_off_by_default_and_scoped(monkeypatch):
+    """Explicit demo mode must stay OFF unless 'true' + property ID, and stays property-scoped."""
+    repo = InMemoryLpgTtvcRepository()
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_lpg_ttvc_repository] = lambda: repo
+    client = TestClient(app)
+
+    try:
+        for non_true in ("", "0", "1", "yes", "false"):
+            monkeypatch.setenv(LPG_TTVC_DEMO_MODE_ENV, non_true)
+            monkeypatch.setenv(LPG_TTVC_DEMO_PROPERTY_ID_ENV, "prop-demo-only")
+            assert client.get("/api/v1/lpg/entries").status_code == 401
+
+        # 'true' without LPG_TTVC_DEMO_PROPERTY_ID -> still 401
+        monkeypatch.setenv(LPG_TTVC_DEMO_MODE_ENV, "true")
+        monkeypatch.delenv(LPG_TTVC_DEMO_PROPERTY_ID_ENV, raising=False)
+        assert client.get("/api/v1/lpg/entries").status_code == 401
+
+        # Explicit 'true' + configured property -> scoped ONLY to that property
+        monkeypatch.setenv(LPG_TTVC_DEMO_PROPERTY_ID_ENV, "prop-demo-only")
+        r_ok = client.post(
+            "/api/v1/lpg/entries",
+            json={
+                "property_id": "prop-demo-only",
+                "period": "2026-10-01",
+                "cylinder_size_kg": 12.5,
+                "cylinder_count": 2,
+            },
+        )
+        assert r_ok.status_code == 201
+        assert client.get("/api/v1/lpg/entries").status_code == 200
+        assert client.get("/api/v1/lpg/entries?property_id=prop-other").status_code == 403
+        assert (
+            client.post(
+                "/api/v1/ttvc/validate",
+                json={
+                    "property_id": "prop-other",
+                    "file_name": "other.csv",
+                    "headers": ["Period", "Category", "Quantity"],
+                    "is_matrix_format": False,
+                    "rows": [],
+                },
+            ).status_code
+            == 403
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_lpg_ttvc_edge_cases_return_403_or_422_never_500():
+    """Whitespace IDs, malformed periods, missing multi-property IDs, and NaN/inf inputs fail cleanly."""
+    repo = InMemoryLpgTtvcRepository()
+    multi_auth = _make_auth("usr-multi", "manager", ["prop-hotel-a", "prop-hotel-b"])
+    empty_auth = _make_auth("usr-none", "representative", [])
+    active_auth = {"ctx": multi_auth}
+
+    app.dependency_overrides[get_lpg_ttvc_repository] = lambda: repo
+    app.dependency_overrides[get_lpg_ttvc_auth_context] = lambda: active_auth["ctx"]
+    client = TestClient(app)
+
+    try:
+        # Whitespace property_id & bad period query filters -> 422
+        assert client.get("/api/v1/lpg/entries?property_id=%20%20").status_code == 422
+        assert client.get("/api/v1/lpg/entries?period=%20%20").status_code == 422
+        assert client.get("/api/v1/lpg/entries?period=not-a-month").status_code == 422
+
+        # Whitespace property_id in POST bodies -> 422
+        assert (
+            client.post(
+                "/api/v1/lpg/entries",
+                json={
+                    "property_id": "   ",
+                    "period": "2026-10-01",
+                    "cylinder_size_kg": 12.5,
+                    "cylinder_count": 2,
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/ttvc/validate",
+                json={
+                    "property_id": "   ",
+                    "file_name": "x.csv",
+                    "headers": ["Period", "Category", "Quantity"],
+                    "is_matrix_format": False,
+                    "rows": [],
+                },
+            ).status_code
+            == 422
+        )
+
+        # Multi-property user omitting property_id on POST -> 422
+        assert (
+            client.post(
+                "/api/v1/lpg/entries",
+                json={
+                    "period": "2026-10-01",
+                    "cylinder_size_kg": 12.5,
+                    "cylinder_count": 2,
+                },
+            ).status_code
+            == 422
+        )
+
+        # User with empty memberships -> 403
+        active_auth["ctx"] = empty_auth
+        assert client.get("/api/v1/lpg/entries").status_code == 403
+
+        # Direct repository NaN / Infinity rejection -> LpgTtvcValidationError (mapped to 422)
+        with pytest.raises(LpgTtvcValidationError):
+            repo.create_lpg_entry(
+                LpgEntryCreate(
+                    property_id="prop-hotel-a",
+                    period=date(2026, 10, 1),
+                    cylinder_size_kg=float("nan"),
+                    cylinder_count=2,
+                ),
+                authorized_property_id="prop-hotel-a",
+            )
+        with pytest.raises(LpgTtvcValidationError):
+            repo.create_lpg_entry(
+                LpgEntryCreate(
+                    property_id="prop-hotel-a",
+                    period=date(2026, 10, 1),
+                    cylinder_size_kg=12.5,
+                    cylinder_count=2,
+                    cost_lkr=float("inf"),
+                ),
+                authorized_property_id="prop-hotel-a",
+            )
     finally:
         app.dependency_overrides.clear()

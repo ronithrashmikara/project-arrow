@@ -27,6 +27,10 @@ import {
   syncOfflineManualEntries,
 } from './services/ledgerStore';
 import {
+  syncPendingLpgEntries,
+  syncPendingTtvcImports,
+} from './services/lpgTtvcService';
+import {
   Camera,
   CheckCircle2,
   ClipboardEdit,
@@ -107,6 +111,8 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (isOnline) {
       syncOfflineManualEntries();
+      void syncPendingLpgEntries({ isOnline: true });
+      void syncPendingTtvcImports({ isOnline: true });
       const pending = queue.filter((b) => b.status === 'pending' || b.status === 'failed');
       if (pending.length > 0 && !isSyncing) {
         handleSync();
@@ -125,6 +131,8 @@ export const App: React.FC = () => {
         }
       });
       syncOfflineManualEntries();
+      await syncPendingLpgEntries({ isOnline: true });
+      await syncPendingTtvcImports({ isOnline: true });
     } catch {}
     setIsSyncing(false);
   };

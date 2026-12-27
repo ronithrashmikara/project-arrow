@@ -209,14 +209,21 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
         authorized_property_id: Optional[str],
     ) -> str:
         if authorized_property_id is not None:
-            if requested_property_id is not None and requested_property_id != authorized_property_id:
-                raise LpgTtvcAuthorizationError(
-                    f"Access denied for property '{requested_property_id}'."
-                )
-            return authorized_property_id
-        if not requested_property_id:
+            cleaned_auth = authorized_property_id.strip()
+            if not cleaned_auth:
+                raise LpgTtvcValidationError("authorized_property_id cannot be blank.")
+            if requested_property_id is not None:
+                cleaned_req = requested_property_id.strip()
+                if not cleaned_req:
+                    raise LpgTtvcValidationError("property_id cannot be blank.")
+                if cleaned_req != cleaned_auth:
+                    raise LpgTtvcAuthorizationError(
+                        f"Access denied for property '{cleaned_req}'."
+                    )
+            return cleaned_auth
+        if not requested_property_id or not requested_property_id.strip():
             raise LpgTtvcValidationError("property_id is required.")
-        return requested_property_id
+        return requested_property_id.strip()
 
     # ------------------------------------------------------------------
     # LPG Cylinder Entries
@@ -271,17 +278,22 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
         period: Optional[str] = None,
     ) -> List[LpgEntryResponse]:
         items = list(self._lpg_entries)
+        cleaned_property_id = property_id.strip() if property_id is not None else None
+        if property_id is not None and not cleaned_property_id:
+            raise LpgTtvcValidationError("property_id filter cannot be blank.")
         if allowed_property_ids is not None:
-            allowed_set = set(allowed_property_ids)
-            if property_id and property_id not in allowed_set:
+            allowed_set = {p.strip() for p in allowed_property_ids if p and p.strip()}
+            if cleaned_property_id and cleaned_property_id not in allowed_set:
                 raise LpgTtvcAuthorizationError(
-                    f"Read access denied for property '{property_id}'."
+                    f"Read access denied for property '{cleaned_property_id}'."
                 )
             items = [e for e in items if e.property_id in allowed_set]
-        if property_id:
-            items = [e for e in items if e.property_id == property_id]
-        if period:
+        if cleaned_property_id:
+            items = [e for e in items if e.property_id == cleaned_property_id]
+        if period is not None:
             normalized = period.strip()[:7]
+            if not normalized:
+                raise LpgTtvcValidationError("period filter cannot be blank.")
             items = [e for e in items if e.period.isoformat().startswith(normalized)]
         items.sort(key=lambda e: (e.period, e.created_at), reverse=True)
         return items
@@ -299,6 +311,8 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
         effective_property_id = self._resolve_property_id(
             payload.property_id, authorized_property_id
         )
+        if not payload.file_name or not payload.file_name.strip():
+            raise LpgTtvcValidationError("file_name cannot be blank.")
         missing_columns = (
             [] if payload.is_matrix_format else detect_missing_flat_columns(payload.headers)
         )

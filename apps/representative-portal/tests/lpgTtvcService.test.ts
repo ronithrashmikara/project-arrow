@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import {
+  countPendingLpgEntries,
+  countPendingTtvcImports,
   createLpgEntry,
   DEMO_LPG_ENTRIES,
   fetchLpgEntries,
@@ -11,14 +13,22 @@ import {
   readImportedFingerprintsStore,
   readLpgStore,
   readPendingTtvcImportsStore,
+  syncPendingLpgEntries,
+  syncPendingTtvcImports,
   validateTtvcRows,
 } from '../src/services/lpgTtvcService';
-import { clearLedgerEntries, getLedgerEntries } from '../src/services/ledgerStore';
+import {
+  addLedgerEntry,
+  clearLedgerEntries,
+  getLedgerEntries,
+  syncOfflineManualEntries,
+} from '../src/services/ledgerStore';
 import { LpgEntry, LpgEntryCreateInput, TtvcImportRequest } from '../src/types/lpgTtvc';
 
 class MemoryStorage implements Storage {
   private map = new Map<string, string>();
   public throwOnSet: Error | null = null;
+  public throwOnKey: { key: string; error: Error } | null = null;
 
   get length(): number {
     return this.map.size;
@@ -43,6 +53,9 @@ class MemoryStorage implements Storage {
   setItem(key: string, value: string): void {
     if (this.throwOnSet) {
       throw this.throwOnSet;
+    }
+    if (this.throwOnKey && this.throwOnKey.key === key) {
+      throw this.throwOnKey.error;
     }
     this.map.set(key, value);
   }
@@ -99,6 +112,7 @@ function makeTtvcImportRequest(propertyId: string): TtvcImportRequest {
 describe('lpgTtvcService — HTTP errors, ack-based sync, per-property cache, quota & demo separation', () => {
   beforeEach(() => {
     memoryStorage.throwOnSet = null;
+    memoryStorage.throwOnKey = null;
     memoryStorage.clear();
     clearLedgerEntries();
   });
@@ -298,5 +312,332 @@ describe('lpgTtvcService — HTTP errors, ack-based sync, per-property cache, qu
     assert.equal(offlineDemo.isDemo, true);
     assert.equal(offlineDemo.entries.length, DEMO_LPG_ENTRIES.length);
     assert.equal(memoryStorage.getItem(LPG_STORAGE_KEY), null);
+  });
+
+  // -------------------------------------------------------------------------
+  // Follow-up Blocker 2: Ack-Based Dual-Store Sync for LPG
+  // -------------------------------------------------------------------------
+
+  it('syncOfflineManualEntries() excludes LPG rows so zero network calls never mark LPG ledger rows synced', async () => {
+    const offlineLpg = await createLpgEntry({
+      input: makeLpgInput('prop-hotel-a'),
+      isOnline: false,
+    });
+    assert.equal(offlineLpg.sync_status, 'pending');
+
+    // Add an unrelated legacy manual entry queued offline
+    addLedgerEntry({
+      id: 'manual-legacy-submeter-01',
+      source: 'manual_entry',
+      category: 'Sub-Meter Electricity',
+      scope: 'Scope 2',
+      summaryValue: '250 kWh',
+      numericValue: 250,
+      unit: 'kWh',
+      periodOrDate: '2026-10',
+      submittedBy: 'Hotel Rep',
+      timestamp: '2026-10-20T10:00:00.000Z',
+      evidenceHash: 'a'.repeat(64),
+      syncStatus: 'queued_offline',
+      details: { meter: 'Kitchen' },
+    });
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error('Unexpected fetch during syncOfflineManualEntries');
+    }) as typeof fetch;
+
+    const promoted = syncOfflineManualEntries();
+    assert.equal(promoted, 1);
+    assert.equal(fetchCalls, 0);
+
+    const ledger = getLedgerEntries();
+    const lpgRow = ledger.find((e) => e.id === `lpg-${offlineLpg.id}`);
+    const legacyRow = ledger.find((e) => e.id === 'manual-legacy-submeter-01');
+
+    assert.equal(legacyRow?.syncStatus, 'synced');
+    assert.equal(lpgRow?.syncStatus, 'queued_offline');
+    assert.equal(readLpgStore().byProperty['prop-hotel-a']?.[0].sync_status, 'pending');
+    assert.equal(countPendingLpgEntries('prop-hotel-a'), 1);
+  });
+
+  it('failed LPG replay (offline, network error, 401, 403, 422, 500) leaves both stores un-promoted with zero duplicates', async () => {
+    const pending = await createLpgEntry({
+      input: makeLpgInput('prop-hotel-a'),
+      isOnline: false,
+    });
+
+    // Offline replay -> 0 network calls, 0 promotions
+    let offlineCalls = 0;
+    globalThis.fetch = (async () => {
+      offlineCalls += 1;
+      return jsonResponse(201, {});
+    }) as typeof fetch;
+    const offlineRes = await syncPendingLpgEntries({ isOnline: false });
+    assert.equal(offlineRes.attempted, 0);
+    assert.equal(offlineCalls, 0);
+
+    const failureHandlers: Array<{ label: string; fn: () => Promise<Response> }> = [
+      {
+        label: 'network TypeError',
+        fn: async () => {
+          throw new TypeError('Failed to fetch');
+        },
+      },
+      {
+        label: 'HTTP 401',
+        fn: async () => jsonResponse(401, { detail: 'Authentication required.' }),
+      },
+      {
+        label: 'HTTP 403',
+        fn: async () => jsonResponse(403, { detail: 'Access denied.' }),
+      },
+      {
+        label: 'HTTP 422',
+        fn: async () => jsonResponse(422, { detail: 'Invalid cylinder count.' }),
+      },
+      {
+        label: 'HTTP 500',
+        fn: async () => jsonResponse(500, { detail: 'Database outage.' }),
+      },
+    ];
+
+    for (const scenario of failureHandlers) {
+      globalThis.fetch = scenario.fn as typeof fetch;
+      const result = await syncPendingLpgEntries({ propertyId: 'prop-hotel-a', isOnline: true });
+
+      assert.equal(result.attempted, 1, scenario.label);
+      assert.equal(result.synced, 0, scenario.label);
+      assert.equal(result.failed, 1, scenario.label);
+      assert.equal(result.errors.length, 1, scenario.label);
+
+      const lpgRows = readLpgStore().byProperty['prop-hotel-a'] ?? [];
+      assert.equal(lpgRows.length, 1, scenario.label);
+      assert.equal(lpgRows[0].id, pending.id, scenario.label);
+      assert.equal(lpgRows[0].sync_status, 'pending', scenario.label);
+
+      const ledgerRows = getLedgerEntries();
+      assert.equal(ledgerRows.length, 1, scenario.label);
+      assert.equal(ledgerRows[0].id, `lpg-${pending.id}`, scenario.label);
+      assert.equal(ledgerRows[0].syncStatus, 'queued_offline', scenario.label);
+    }
+  });
+
+  it('successful 2xx LPG replay transitions both stores to synced and is idempotent on retry', async () => {
+    const pending = await createLpgEntry({
+      input: makeLpgInput('prop-hotel-a'),
+      isOnline: false,
+    });
+    assert.equal(countPendingLpgEntries('prop-hotel-a'), 1);
+
+    let postCalls = 0;
+    const serverEntry: LpgEntry = {
+      ...pending,
+      id: 'srv-lpg-uuid-555',
+      created_at: '2026-10-22T09:00:00.000Z',
+      sync_status: 'synced',
+    };
+    delete serverEntry.client_id;
+
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      postCalls += 1;
+      assert.equal(init?.method, 'POST');
+      return jsonResponse(201, serverEntry);
+    }) as typeof fetch;
+
+    const first = await syncPendingLpgEntries({ propertyId: 'prop-hotel-a', isOnline: true });
+    assert.equal(first.attempted, 1);
+    assert.equal(first.synced, 1);
+    assert.equal(first.failed, 0);
+    assert.equal(postCalls, 1);
+
+    const lpgRows = readLpgStore().byProperty['prop-hotel-a'] ?? [];
+    assert.equal(lpgRows.length, 1);
+    assert.equal(lpgRows[0].id, 'srv-lpg-uuid-555');
+    assert.equal(lpgRows[0].client_id, pending.id);
+    assert.equal(lpgRows[0].sync_status, 'synced');
+    assert.equal(countPendingLpgEntries('prop-hotel-a'), 0);
+
+    const ledgerRows = getLedgerEntries();
+    assert.equal(ledgerRows.length, 1);
+    assert.equal(ledgerRows[0].id, `lpg-${pending.id}`);
+    assert.equal(ledgerRows[0].syncStatus, 'synced');
+    assert.equal(ledgerRows[0].details.server_entry_id, 'srv-lpg-uuid-555');
+
+    // Second replay -> idempotent (0 network calls, 0 duplicates)
+    const second = await syncPendingLpgEntries({ propertyId: 'prop-hotel-a', isOnline: true });
+    assert.equal(second.attempted, 0);
+    assert.equal(second.synced, 0);
+    assert.equal(postCalls, 1);
+    assert.equal(readLpgStore().byProperty['prop-hotel-a']?.length, 1);
+    assert.equal(getLedgerEntries().length, 1);
+  });
+
+  it('rolls back local LPG store and throws LpgTtvcStorageError if Confirmed Ledger persistence fails on quota', async () => {
+    const quotaErr = new Error('QuotaExceededError: Ledger full');
+    quotaErr.name = 'QuotaExceededError';
+    memoryStorage.throwOnKey = {
+      key: 'project_arrow_confirmed_ledger_v1',
+      error: quotaErr,
+    };
+
+    await assert.rejects(
+      () => createLpgEntry({ input: makeLpgInput('prop-hotel-a'), isOnline: false }),
+      (err: unknown) => err instanceof LpgTtvcStorageError,
+    );
+
+    memoryStorage.throwOnKey = null;
+    assert.deepEqual(readLpgStore().byProperty, {});
+    assert.equal(getLedgerEntries().length, 0);
+  });
+
+  // -------------------------------------------------------------------------
+  // Follow-up Blocker 3: Clear Pending TTVC Jobs by Stable job_id Only
+  // -------------------------------------------------------------------------
+
+  it('clears ONLY the acknowledged job_id when two batches from the same workbook/file/hash are queued (pending count 2 -> 1)', async () => {
+    const sharedHash = 'e'.repeat(64);
+    const sharedFileName = 'luna_laguna_fy25.xlsx';
+
+    const sheetBatch1: TtvcImportRequest = {
+      property_id: 'prop-hotel-a',
+      file_name: sharedFileName,
+      file_hash: sharedHash,
+      imported_by: 'Sustainability Manager',
+      headers: ['Period', 'Category', 'Quantity', 'Unit'],
+      is_matrix_format: true,
+      skip_invalid: true,
+      rows: [
+        {
+          row_number: 10,
+          period: '2026-10',
+          category: 'Utilities · Electricity',
+          quantity: 1854,
+          unit: 'kWh',
+          raw_details: { sheet: 'Electricity' },
+        },
+      ],
+    };
+
+    const sheetBatch2: TtvcImportRequest = {
+      property_id: 'prop-hotel-a',
+      file_name: sharedFileName,
+      file_hash: sharedHash,
+      imported_by: 'Sustainability Manager',
+      headers: ['Period', 'Category', 'Quantity', 'Unit'],
+      is_matrix_format: true,
+      skip_invalid: true,
+      rows: [
+        {
+          row_number: 15,
+          period: '2026-10',
+          category: 'Fuel · Diesel',
+          quantity: 120,
+          unit: 'Litres',
+          raw_details: { sheet: 'Generator Fuel' },
+        },
+      ],
+    };
+
+    // 1. Queue both batches from the SAME workbook while offline
+    const queued1 = await importTtvcRows({ request: sheetBatch1, isOnline: false });
+    const queued2 = await importTtvcRows({ request: sheetBatch2, isOnline: false });
+
+    assert.equal(queued1.status, 'pending');
+    assert.equal(queued2.status, 'pending');
+    assert.notEqual(queued1.import_job_id, queued2.import_job_id);
+    assert.equal(countPendingTtvcImports('prop-hotel-a'), 2);
+
+    const queuedJobs = readPendingTtvcImportsStore().byProperty['prop-hotel-a'] ?? [];
+    assert.equal(queuedJobs.length, 2);
+
+    // 2. Replay: Batch 1 receives 201 Created, while Batch 2 fails with HTTP 500
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}')) as TtvcImportRequest;
+      if (body.rows[0]?.category === 'Utilities · Electricity') {
+        return jsonResponse(201, {
+          import_job_id: 'srv-ttvc-sheet1',
+          property_id: 'prop-hotel-a',
+          file_name: sharedFileName,
+          file_hash: sharedHash,
+          status: 'completed',
+          rows_imported: 1,
+          rows_skipped: 0,
+          imported_rows: [
+            {
+              row_number: 10,
+              is_valid: true,
+              period: '2026-10',
+              property: null,
+              category: 'Utilities · Electricity',
+              quantity: 1854,
+              unit: 'kWh',
+              cost_lkr: null,
+              scope: 'Scope 2',
+              display_value: '1,854 kWh',
+              errors: [],
+              raw_details: { sheet: 'Electricity' },
+            },
+          ],
+          skipped_rows: [],
+          error_summary: [],
+          imported_by: 'Sustainability Manager',
+          completed_at: '2026-10-31T12:00:00.000Z',
+        });
+      }
+      return jsonResponse(500, { detail: 'Transient backend failure on sheet 2' });
+    }) as typeof fetch;
+
+    const syncRes = await syncPendingTtvcImports({ propertyId: 'prop-hotel-a', isOnline: true });
+    assert.equal(syncRes.attempted, 2);
+    assert.equal(syncRes.synced, 1);
+    assert.equal(syncRes.failed, 1);
+
+    // CRITICAL ASSERTION: Pending count MUST drop from 2 -> 1 (NOT 0), keeping Batch 2's job_id intact!
+    const remainingJobs = readPendingTtvcImportsStore().byProperty['prop-hotel-a'] ?? [];
+    assert.equal(remainingJobs.length, 1);
+    assert.equal(remainingJobs[0].job_id, queued2.import_job_id);
+    assert.equal(remainingJobs[0].request.rows[0].category, 'Fuel · Diesel');
+    assert.equal(getLedgerEntries().length, 1);
+
+    // 3. Server recovers for Batch 2 -> imports cleanly (not blocked by Batch 1's fingerprint) and drops 1 -> 0
+    globalThis.fetch = (async () =>
+      jsonResponse(201, {
+        import_job_id: 'srv-ttvc-sheet2',
+        property_id: 'prop-hotel-a',
+        file_name: sharedFileName,
+        file_hash: sharedHash,
+        status: 'completed',
+        rows_imported: 1,
+        rows_skipped: 0,
+        imported_rows: [
+          {
+            row_number: 15,
+            is_valid: true,
+            period: '2026-10',
+            property: null,
+            category: 'Fuel · Diesel',
+            quantity: 120,
+            unit: 'Litres',
+            cost_lkr: null,
+            scope: 'Scope 1',
+            display_value: '120 Litres',
+            errors: [],
+            raw_details: { sheet: 'Generator Fuel' },
+          },
+        ],
+        skipped_rows: [],
+        error_summary: [],
+        imported_by: 'Sustainability Manager',
+        completed_at: '2026-10-31T12:05:00.000Z',
+      })) as typeof fetch;
+
+    const secondSync = await syncPendingTtvcImports({ propertyId: 'prop-hotel-a', isOnline: true });
+    assert.equal(secondSync.attempted, 1);
+    assert.equal(secondSync.synced, 1);
+    assert.equal(secondSync.failed, 0);
+    assert.equal(countPendingTtvcImports('prop-hotel-a'), 0);
+    assert.equal(getLedgerEntries().length, 2);
   });
 });

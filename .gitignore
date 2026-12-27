@@ -31,3 +31,7 @@ __pycache__/
 *$py.class
 .pytest_cache/
 .env
+
+# Verifier API runtime data
+services/verifier-api/data/
+services/verifier-api/.pytest_cache/

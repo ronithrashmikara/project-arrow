@@ -2,7 +2,8 @@ import os
 import uuid
 from datetime import datetime, timezone
 from evidence.anchoring import anchor_root
-
+from evidence.certification import evaluate_certification
+from evidence.leaderboard import build_leaderboard
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -238,3 +239,25 @@ def add_audit(payload: dict):
 @app.get("/audit")
 def list_audit(entity_id: str | None = None):
     return store.list_audit(entity_id)
+
+    # ---------- Deliverable 8: Arrow Green Certification ----------
+
+@app.post("/certification/evaluate")
+def certification_evaluate(payload: dict):
+    return evaluate_certification(
+        data_completeness=payload.get("data_completeness", 0.0),
+        peer_rank_percentile=payload.get("peer_rank_percentile"),
+        unresolved_flags=payload.get("unresolved_flags", 0),
+        resolved_anomalies=payload.get("resolved_anomalies", 0),
+        months_complete=payload.get("months_complete", 0),
+        verified_backed_ratio=payload.get("verified_backed_ratio", 0.0),
+        third_party_audit_passed=payload.get("third_party_audit_passed", False),
+        on_time_submissions=payload.get("on_time_submissions", False),
+    )
+
+
+# ---------- Deliverable 9: Private normalised leaderboard ----------
+
+@app.post("/leaderboard/compute")
+def leaderboard_compute(payload: dict):
+    return build_leaderboard(payload.get("entries", []))

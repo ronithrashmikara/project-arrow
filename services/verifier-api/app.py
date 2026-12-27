@@ -195,3 +195,46 @@ def anchor_all_batches():
 def list_anchored():
     """List batches that have been anchored."""
     return [b for b in store.list_batches() if b.get("anchored")]
+
+    # ---------- Deliverable 10: Query/response threads + audit trail ----------
+
+@app.post("/threads")
+def create_thread(payload: dict):
+    return store.create_thread(
+        payload["evidence_sha"],
+        payload.get("subject", "Verification query"),
+        payload.get("opened_by", "verifier"),
+    )
+
+
+@app.post("/threads/{thread_id}/messages")
+def add_message(thread_id: str, payload: dict):
+    try:
+        return store.add_thread_message(
+            thread_id,
+            payload.get("author", "verifier"),
+            payload.get("body", ""),
+        )
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/threads")
+def list_threads(evidence_sha: str | None = None):
+    return store.list_threads(evidence_sha)
+
+
+@app.post("/audit")
+def add_audit(payload: dict):
+    return store.add_audit(
+        payload["entity_type"],
+        payload["entity_id"],
+        payload["action"],
+        payload.get("actor_id", "verifier"),
+        payload.get("notes"),
+    )
+
+
+@app.get("/audit")
+def list_audit(entity_id: str | None = None):
+    return store.list_audit(entity_id)

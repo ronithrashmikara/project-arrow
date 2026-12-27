@@ -1,4 +1,4 @@
-"""Evidence store: register files, pending items, Merkle batches, verify proofs, signed statements."""
+"""Evidence store: register files, pending items, Merkle batches, verify proofs, signed statements, anchoring, threads, audit."""
 from __future__ import annotations
 
 import json
@@ -20,7 +20,13 @@ class EvidenceStore:
     def _ensure(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         if not os.path.exists(self.path):
-            self._save({"pending": [], "batches": [], "signed_statements": []})
+            self._save({
+                "pending": [],
+                "batches": [],
+                "signed_statements": [],
+                "threads": [],
+                "audit": [],
+            })
 
     def _load(self) -> dict[str, Any]:
         with open(self.path, "r", encoding="utf-8") as f:
@@ -28,6 +34,8 @@ class EvidenceStore:
         data.setdefault("pending", [])
         data.setdefault("batches", [])
         data.setdefault("signed_statements", [])
+        data.setdefault("threads", [])
+        data.setdefault("audit", [])
         return data
 
     def _save(self, data: dict[str, Any]):
@@ -153,7 +161,7 @@ class EvidenceStore:
     def list_signed_statements(self) -> list[dict[str, Any]]:
         return self._load()["signed_statements"]
 
-            # ---------- Deliverable 5: Polygon anchoring ----------
+    # ---------- Deliverable 5: Polygon anchoring ----------
 
     def anchor_batch(self, batch_id: str) -> dict[str, Any]:
         from evidence.anchoring import anchor_root
@@ -184,3 +192,69 @@ class EvidenceStore:
             if not b.get("anchored"):
                 results.append(self.anchor_batch(b["batch_id"]))
         return results
+
+    # ---------- Deliverable 10: Query/response threads + audit trail ----------
+
+    def create_thread(self, evidence_sha: str, subject: str, opened_by: str) -> dict[str, Any]:
+        db = self._load()
+        thread = {
+            "id": str(uuid.uuid4()),
+            "evidence_sha": evidence_sha,
+            "subject": subject,
+            "opened_by": opened_by,
+            "status": "open",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "messages": [],
+        }
+        db["threads"].append(thread)
+        self._save(db)
+        return thread
+
+    def add_thread_message(self, thread_id: str, author: str, body: str) -> dict[str, Any]:
+        db = self._load()
+        for t in db["threads"]:
+            if t["id"] == thread_id:
+                msg = {
+                    "id": str(uuid.uuid4()),
+                    "author": author,
+                    "body": body,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+                t["messages"].append(msg)
+                self._save(db)
+                return msg
+        raise KeyError(f"Thread not found: {thread_id}")
+
+    def list_threads(self, evidence_sha: str | None = None) -> list[dict[str, Any]]:
+        db = self._load()
+        if evidence_sha:
+            return [t for t in db["threads"] if t["evidence_sha"] == evidence_sha]
+        return db["threads"]
+
+    def add_audit(
+        self,
+        entity_type: str,
+        entity_id: str,
+        action: str,
+        actor_id: str,
+        notes: str | None = None,
+    ) -> dict[str, Any]:
+        db = self._load()
+        entry = {
+            "id": str(uuid.uuid4()),
+            "entity_type": entity_type,
+            "entity_id": entity_id,
+            "action": action,
+            "actor_id": actor_id,
+            "notes": notes,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        db["audit"].append(entry)
+        self._save(db)
+        return entry
+
+    def list_audit(self, entity_id: str | None = None) -> list[dict[str, Any]]:
+        db = self._load()
+        if entity_id:
+            return [a for a in db["audit"] if a["entity_id"] == entity_id]
+        return db["audit"]

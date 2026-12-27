@@ -5,7 +5,7 @@ if (process.env.ARROW_TEST_DATABASE !== '1' || !process.env.DB_NAME?.startsWith(
   throw new Error('Use a separate arrow_test_* PostgreSQL database and set ARROW_TEST_DATABASE=1.')
 }
 
-const api = 'http://127.0.0.1:58000'
+const api = 'http://127.0.0.1:58137'
 const ui = 'http://127.0.0.1:55173'
 const python = process.env.ARROW_TEST_PYTHON ? `"${process.env.ARROW_TEST_PYTHON}"` : 'python'
 
@@ -23,7 +23,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `${python} -m uvicorn app.main:app --host 127.0.0.1 --port 58000`,
+      command: `${python} -m uvicorn app.main:app --host 127.0.0.1 --port 58137`,
       cwd: '../backend',
       url: `${api}/health`,
       reuseExistingServer: false,

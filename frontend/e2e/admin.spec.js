@@ -137,7 +137,7 @@ test('reference catalog recognizes existing imports or imports a historical fact
   // Never attempt duplicate import against a database reused by earlier E2E runs.
   const code = 'SLSEA_GRID_AEF_CO2'
   const version = 5
-  const response = await page.request.get('http://127.0.0.1:58000/factors')
+  const response = await page.request.get('http://127.0.0.1:58137/factors')
   expect(response.ok()).toBeTruthy()
   const before = await response.json()
   const existing = before.find(f => f.factor_code === code && Number(f.version) === version)
@@ -164,14 +164,14 @@ test('reference catalog recognizes existing imports or imports a historical fact
 
 test('smart classifier predicts and only calculates after factor confirmation', async ({ page }) => {
   const code = `CLASSIFIER_E2E_${Date.now()}`
-  const created = await page.request.post('http://127.0.0.1:58000/factors', { data: {
+  const created = await page.request.post('http://127.0.0.1:58137/factors', { data: {
     factor_code: code, factor_name: 'Synthetic classifier factor', category: 'electricity',
     scope: 2, activity_unit: 'kWh', factor_unit: 'kgCO2e/kWh', factor_value: '0.5',
     source_name: 'Synthetic E2E fixture', valid_from: '2026-01-01', valid_to: '2026-12-31',
   } })
   expect(created.ok()).toBeTruthy()
   const factor = await created.json()
-  expect((await page.request.patch(`http://127.0.0.1:58000/factors/${factor.id}/approve`)).ok()).toBeTruthy()
+  expect((await page.request.patch(`http://127.0.0.1:58137/factors/${factor.id}/approve`)).ok()).toBeTruthy()
   await page.goto('/classifier')
   await page.getByLabel('Item description').fill('CEB electricity monthly bill')
   await page.getByLabel('Activity value').fill('360')

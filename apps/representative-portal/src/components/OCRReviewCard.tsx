@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useReducer, useEffect, useRef } from 'react';
 import {
   ShieldCheck,
   AlertTriangle,
@@ -19,189 +19,176 @@ import {
   HumanConfirmationResponse,
 } from '../types/ocr';
 import { confirmDraft } from '../services/api';
+import {
+  buildOcrConfirmationPayload,
+  canSubmitOcrConfirmation,
+  canToggleOcrAttestation,
+  createInitialOcrReviewState,
+  getFlaggedFieldNames,
+  getUnverifiedFlaggedCount,
+  isAttestationValidForCurrentState,
+  isDraftFieldFlagged,
+  ocrReviewReducer,
+  resolveEffectiveReviewState,
+} from './ocr/ocrReviewState';
 
-interface OCRReviewCardProps {
+export interface OCRReviewCardProps {
   draft: DraftExtractionResult;
   previewUrl?: string;
+  /** Authenticated reviewer identity from auth context when available; never falls back to a hardcoded ID. */
+  authenticatedReviewerId?: string | null;
   onConfirmed: (response: HumanConfirmationResponse) => void;
   onCancel: () => void;
-}
-
-interface EditableFieldState {
-  value: string;
-  isAmended: boolean;
-  isVerified: boolean;
-  notes?: string;
 }
 
 export const OCRReviewCard: React.FC<OCRReviewCardProps> = ({
   draft,
   previewUrl,
+  authenticatedReviewerId,
   onConfirmed,
   onCancel,
 }) => {
-  // Store editable values and explicit review state for every extracted draft field
-  const [fieldValues, setFieldValues] = useState<Record<string, EditableFieldState>>(() => {
-    const initial: Record<string, EditableFieldState> = {};
-    Object.entries(draft.fields).forEach(([key, field]) => {
-      const initialVal = field.normalized_value ?? field.raw_text ?? '';
-      const flagged =
-        field.needs_review ||
-        field.is_low_confidence ||
-        field.confidence < 0.85 ||
-        Boolean(field.char_confidences?.some((cc) => cc.is_low_confidence));
-      initial[key] = {
-        value: String(initialVal),
-        isAmended: false,
-        isVerified: !flagged,
-      };
-    });
-    return initial;
-  });
-
-  const [reviewerId, setReviewerId] = useState<string>('usr_rep_sithum_003');
-  const [attestationChecked, setAttestationChecked] = useState<boolean>(false);
+  const [rawState, dispatch] = useReducer(
+    ocrReviewReducer,
+    { draft, authenticatedReviewerId },
+    (init) => createInitialOcrReviewState(init.draft, init.authenticatedReviewerId),
+  );
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [rejecting, setRejecting] = useState<boolean>(false);
-  const [rejectionReason, setRejectionReason] = useState<string>('');
 
-  const flaggedFieldNames = useMemo(() => {
-    return Object.entries(draft.fields)
-      .filter(
-        ([, f]) =>
-          f.needs_review ||
-          f.is_low_confidence ||
-          f.confidence < 0.85 ||
-          Boolean(f.char_confidences?.some((cc) => cc.is_low_confidence)),
-      )
-      .map(([name]) => name);
-  }, [draft.fields]);
+  // Immediately isolate state if parent swaps draft without remounting, then commit reset via effect
+  const state = resolveEffectiveReviewState(rawState, draft, authenticatedReviewerId);
+  const prevDocIdRef = useRef<string>(draft.document_id);
 
-  const unverifiedFlaggedCount = useMemo(() => {
-    return flaggedFieldNames.filter((name) => !fieldValues[name]?.isVerified).length;
-  }, [flaggedFieldNames, fieldValues]);
+  useEffect(() => {
+    if (prevDocIdRef.current !== draft.document_id) {
+      prevDocIdRef.current = draft.document_id;
+      dispatch({
+        type: 'RESET_FOR_DRAFT',
+        draft,
+        authenticatedReviewerId,
+      });
+      setSubmitting(false);
+    }
+  }, [draft, authenticatedReviewerId]);
 
-  const canSubmitConfirmation =
-    !submitting &&
-    reviewerId.trim().length > 0 &&
-    unverifiedFlaggedCount === 0 &&
-    attestationChecked;
+  useEffect(() => {
+    dispatch({
+      type: 'SYNC_AUTH_REVIEWER',
+      authenticatedReviewerId,
+    });
+  }, [authenticatedReviewerId]);
+
+  const {
+    fieldValues,
+    reviewerId,
+    isReviewerAuthBound,
+    rejecting,
+    rejectionReason,
+    error,
+  } = state;
+
+  const flaggedFieldNames = useMemo(() => getFlaggedFieldNames(draft), [draft]);
+
+  const unverifiedFlaggedCount = useMemo(
+    () => getUnverifiedFlaggedCount(state, draft),
+    [state, draft],
+  );
+
+  const attestationEnabled = canToggleOcrAttestation(state, draft);
+  const attestationChecked = isAttestationValidForCurrentState(state, draft);
+  const canSubmitConfirmation = canSubmitOcrConfirmation(state, draft, submitting);
 
   const handleFieldChange = (fieldName: string, newValue: string) => {
-    const original = String(
-      draft.fields[fieldName]?.normalized_value ?? draft.fields[fieldName]?.raw_text ?? '',
-    );
-    const isAmended = newValue !== original;
-
-    setFieldValues((prev) => ({
-      ...prev,
-      [fieldName]: {
-        ...prev[fieldName],
-        value: newValue,
-        isAmended,
-        // Editing a flagged field counts as explicit human inspection
-        isVerified: true,
-      },
-    }));
+    dispatch({ type: 'EDIT_FIELD', fieldName, newValue, draft });
   };
 
   const handleRevertField = (fieldName: string) => {
-    const original = String(
-      draft.fields[fieldName]?.normalized_value ?? draft.fields[fieldName]?.raw_text ?? '',
-    );
-    setFieldValues((prev) => ({
-      ...prev,
-      [fieldName]: {
-        ...prev[fieldName],
-        value: original,
-        isAmended: false,
-      },
-    }));
+    dispatch({ type: 'REVERT_FIELD', fieldName, draft });
   };
 
   const toggleFieldVerified = (fieldName: string) => {
-    setFieldValues((prev) => ({
-      ...prev,
-      [fieldName]: {
-        ...prev[fieldName],
-        isVerified: !prev[fieldName]?.isVerified,
-      },
-    }));
+    dispatch({ type: 'TOGGLE_FIELD_VERIFIED', fieldName });
   };
 
   const handleMarkAllVerified = () => {
-    setFieldValues((prev) => {
-      const next = { ...prev };
-      Object.keys(next).forEach((key) => {
-        next[key] = { ...next[key], isVerified: true };
-      });
-      return next;
-    });
+    dispatch({ type: 'MARK_ALL_VERIFIED' });
+  };
+
+  const handleReviewerChange = (nextReviewerId: string) => {
+    dispatch({ type: 'SET_REVIEWER_ID', reviewerId: nextReviewerId });
+  };
+
+  const handleAttestationChange = (checked: boolean) => {
+    dispatch({ type: 'SET_ATTESTATION', checked, draft });
   };
 
   const handleConfirm = async () => {
     if (!reviewerId.trim()) {
-      setError('Reviewer ID is required before confirming this bill.');
+      dispatch({
+        type: 'SET_ERROR',
+        error: 'Reviewer ID is required before confirming this bill.',
+      });
       return;
     }
 
     if (unverifiedFlaggedCount > 0) {
-      setError(
-        `Please review and mark the ${unverifiedFlaggedCount} highlighted field(s) as verified before submitting.`,
-      );
+      dispatch({
+        type: 'SET_ERROR',
+        error: `Please review and mark the ${unverifiedFlaggedCount} highlighted field(s) as verified before submitting.`,
+      });
       return;
     }
 
     if (!attestationChecked) {
-      setError('Please tick the confirmation checkbox to verify all bill figures before submitting.');
+      dispatch({
+        type: 'SET_ERROR',
+        error: 'Please tick the confirmation checkbox to verify all bill figures before submitting.',
+      });
       return;
     }
 
     setSubmitting(true);
-    setError(null);
+    dispatch({ type: 'SET_ERROR', error: null });
 
-    // Strictly preserve ConfirmationGuard payload: include every draft field with non-null confirmed_value
-    const confirmedFields: HumanConfirmationRequest['confirmed_fields'] = {};
-    Object.keys(draft.fields).forEach((name) => {
-      const data = fieldValues[name];
-      confirmedFields[name] = {
-        confirmed_value: data?.value ?? '',
-        is_amended: Boolean(data?.isAmended),
-        notes: data?.notes,
-      };
-    });
-
-    const payload: HumanConfirmationRequest = {
-      document_id: draft.document_id,
-      action: Object.values(fieldValues).some((f) => f.isAmended) ? 'amended' : 'approved',
-      reviewer_id: reviewerId.trim(),
-      confirmed_fields: confirmedFields,
-    };
+    const payload = buildOcrConfirmationPayload(state, draft);
 
     try {
       const res = await confirmDraft(draft.document_id, payload);
       setSubmitting(false);
       onConfirmed(res);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to submit confirmation to backend.');
+      dispatch({
+        type: 'SET_ERROR',
+        error: err instanceof Error ? err.message : 'Failed to submit confirmation to backend.',
+      });
       setSubmitting(false);
     }
   };
 
   const handleReject = async () => {
+    if (!reviewerId.trim()) {
+      dispatch({
+        type: 'SET_ERROR',
+        error: 'Reviewer ID is required before rejecting this bill.',
+      });
+      return;
+    }
+
     if (!rejectionReason.trim()) {
-      setError('Please provide a reason for rejecting this bill.');
+      dispatch({
+        type: 'SET_ERROR',
+        error: 'Please provide a reason for rejecting this bill.',
+      });
       return;
     }
 
     setSubmitting(true);
-    setError(null);
+    dispatch({ type: 'SET_ERROR', error: null });
 
     const payload: HumanConfirmationRequest = {
       document_id: draft.document_id,
       action: 'rejected',
-      reviewer_id: reviewerId.trim() || 'usr_rep_anonymous',
+      reviewer_id: reviewerId.trim(),
       rejection_reason: rejectionReason.trim(),
       confirmed_fields: {},
     };
@@ -211,7 +198,10 @@ export const OCRReviewCard: React.FC<OCRReviewCardProps> = ({
       setSubmitting(false);
       onConfirmed(res);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to reject bill.');
+      dispatch({
+        type: 'SET_ERROR',
+        error: err instanceof Error ? err.message : 'Failed to reject bill.',
+      });
       setSubmitting(false);
     }
   };
@@ -327,11 +317,7 @@ export const OCRReviewCard: React.FC<OCRReviewCardProps> = ({
               const isVerified = fieldState?.isVerified ?? false;
               const flaggedDigitsCount =
                 field.char_confidences?.filter((cc) => cc.is_low_confidence).length ?? 0;
-              const isLowConf =
-                field.needs_review ||
-                field.is_low_confidence ||
-                field.confidence < 0.85 ||
-                flaggedDigitsCount > 0;
+              const isLowConf = isDraftFieldFlagged(field);
               const showCharBreakdown =
                 Boolean(field.char_confidences && field.char_confidences.length > 0) &&
                 (isLowConf || flaggedDigitsCount > 0);
@@ -479,30 +465,38 @@ export const OCRReviewCard: React.FC<OCRReviewCardProps> = ({
               <div className="flex items-center gap-2">
                 <User className="w-4 h-4 text-brand-emerald-fresh" />
                 <label htmlFor="ocr-reviewer-id" className="text-brand-seaglass font-medium">
-                  Reviewer Identity (Required):
+                  Reviewer Identity {isReviewerAuthBound ? '(Authenticated):' : '(Required):'}
                 </label>
               </div>
               <input
                 id="ocr-reviewer-id"
                 type="text"
                 value={reviewerId}
-                onChange={(e) => setReviewerId(e.target.value)}
+                readOnly={isReviewerAuthBound}
+                onChange={(e) => handleReviewerChange(e.target.value)}
                 className={`px-3 py-1.5 rounded-lg bg-brand-midnight text-xs font-mono text-brand-white focus:outline-none ${
-                  reviewerId.trim()
-                    ? 'border border-brand-teal-mountain focus:border-brand-emerald-electric'
-                    : 'border border-brand-gold-sunset focus:border-brand-gold-sunset'
+                  isReviewerAuthBound
+                    ? 'border border-brand-emerald-fresh/50 text-brand-emerald-mint cursor-default'
+                    : reviewerId.trim()
+                      ? 'border border-brand-teal-mountain focus:border-brand-emerald-electric'
+                      : 'border border-brand-gold-sunset focus:border-brand-gold-sunset'
                 }`}
-                placeholder="Reviewer ID (e.g. usr_rep_sithum)"
+                placeholder="Enter reviewer staff ID or name"
               />
             </div>
 
             {/* Mandatory Human Confirmation Attestation */}
-            <label className="flex items-start gap-2.5 pt-2.5 border-t border-brand-teal-mountain/30 cursor-pointer">
+            <label
+              className={`flex items-start gap-2.5 pt-2.5 border-t border-brand-teal-mountain/30 ${
+                attestationEnabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+              }`}
+            >
               <input
                 type="checkbox"
                 checked={attestationChecked}
-                onChange={(e) => setAttestationChecked(e.target.checked)}
-                className="mt-0.5 rounded border-brand-teal-mountain bg-brand-midnight text-brand-emerald-electric focus:ring-brand-emerald-electric"
+                disabled={!attestationEnabled}
+                onChange={(e) => handleAttestationChange(e.target.checked)}
+                className="mt-0.5 rounded border-brand-teal-mountain bg-brand-midnight text-brand-emerald-electric focus:ring-brand-emerald-electric disabled:cursor-not-allowed"
               />
               <span className="text-[11px] text-brand-seaglass leading-relaxed">
                 I confirm that I have visually verified all bill values above against the uploaded image and approve them for recording in Project Arrow.
@@ -519,7 +513,7 @@ export const OCRReviewCard: React.FC<OCRReviewCardProps> = ({
             <span className="text-xs font-bold text-brand-gold-sunset">Reason for Bill Rejection</span>
             <button
               type="button"
-              onClick={() => setRejecting(false)}
+              onClick={() => dispatch({ type: 'SET_REJECTING', rejecting: false })}
               className="text-xs text-brand-seaglass/60 hover:text-brand-white"
             >
               Cancel
@@ -527,7 +521,7 @@ export const OCRReviewCard: React.FC<OCRReviewCardProps> = ({
           </div>
           <textarea
             value={rejectionReason}
-            onChange={(e) => setRejectionReason(e.target.value)}
+            onChange={(e) => dispatch({ type: 'SET_REJECTION_REASON', reason: e.target.value })}
             rows={2}
             className="w-full px-3 py-2 rounded-lg bg-brand-midnight text-xs text-brand-white border border-brand-teal-mountain focus:outline-none focus:border-brand-copper-warm"
             placeholder="e.g. Illegible faded thermal print, duplicate bill, or blurred meter dial..."
@@ -565,7 +559,7 @@ export const OCRReviewCard: React.FC<OCRReviewCardProps> = ({
           {!rejecting && (
             <button
               type="button"
-              onClick={() => setRejecting(true)}
+              onClick={() => dispatch({ type: 'SET_REJECTING', rejecting: true })}
               disabled={submitting}
               className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-brand-copper-warm/40 text-xs font-medium text-brand-gold-sunset hover:bg-brand-copper-warm/10 transition-colors"
             >

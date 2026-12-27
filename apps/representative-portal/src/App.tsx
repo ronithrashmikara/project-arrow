@@ -40,7 +40,11 @@ import {
 
 type ActiveTab = 'ocr' | 'water' | 'scope3' | 'lpg' | 'manual' | 'excel' | 'ledger';
 
-export const App: React.FC = () => {
+interface AppProps {
+  authenticatedReviewerId?: string | null;
+}
+
+export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('ocr');
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [queue, setQueue] = useState<QueuedBill[]>([]);
@@ -227,8 +231,10 @@ export const App: React.FC = () => {
                   ← Back to Capture
                 </button>
                 <OCRReviewCard
+                  key={activeDraft.document_id}
                   draft={activeDraft}
                   previewUrl={activePreviewUrl}
+                  authenticatedReviewerId={authenticatedReviewerId}
                   onConfirmed={handleConfirmed}
                   onCancel={startNewCapture}
                 />

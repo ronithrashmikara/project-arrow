@@ -8,6 +8,7 @@ PostgreSQL / Supabase implementation backed by `food_categories`,
 from __future__ import annotations
 
 from datetime import date, datetime
+import math
 from typing import Collection, List, Optional, Protocol, runtime_checkable
 import uuid
 
@@ -64,15 +65,22 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
         authorized_property_id: Optional[str] = None,
     ) -> Scope3EntryResponse:
         if authorized_property_id is not None:
-            if payload.property_id is not None and payload.property_id != authorized_property_id:
-                raise Scope3AuthorizationError(
-                    f"Write access denied for property '{payload.property_id}'."
-                )
-            effective_property_id = authorized_property_id
+            cleaned_auth_prop = authorized_property_id.strip()
+            if not cleaned_auth_prop:
+                raise Scope3ValidationError("authorized_property_id cannot be blank.")
+            if payload.property_id is not None:
+                cleaned_payload_prop = payload.property_id.strip()
+                if not cleaned_payload_prop:
+                    raise Scope3ValidationError("property_id cannot be blank.")
+                if cleaned_payload_prop != cleaned_auth_prop:
+                    raise Scope3AuthorizationError(
+                        f"Write access denied for property '{cleaned_payload_prop}'."
+                    )
+            effective_property_id = cleaned_auth_prop
         else:
-            if not payload.property_id:
+            if not payload.property_id or not payload.property_id.strip():
                 raise Scope3ValidationError("property_id is required.")
-            effective_property_id = payload.property_id
+            effective_property_id = payload.property_id.strip()
 
         scoped_payload = payload.model_copy(update={"property_id": effective_property_id})
 
@@ -98,19 +106,24 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
         period: Optional[str] = None,
     ) -> List[Scope3EntryResponse]:
         items = list(self._entries)
+        cleaned_property_id = property_id.strip() if property_id is not None else None
+        if property_id is not None and not cleaned_property_id:
+            raise Scope3ValidationError("property_id filter cannot be blank.")
         if allowed_property_ids is not None:
-            allowed_set = set(allowed_property_ids)
-            if property_id and property_id not in allowed_set:
+            allowed_set = {p.strip() for p in allowed_property_ids if p and p.strip()}
+            if cleaned_property_id and cleaned_property_id not in allowed_set:
                 raise Scope3AuthorizationError(
-                    f"Read access denied for property '{property_id}'."
+                    f"Read access denied for property '{cleaned_property_id}'."
                 )
             items = [e for e in items if e.property_id in allowed_set]
         if category is not None:
             items = [e for e in items if e.category == category]
-        if property_id:
-            items = [e for e in items if e.property_id == property_id]
-        if period:
+        if cleaned_property_id:
+            items = [e for e in items if e.property_id == cleaned_property_id]
+        if period is not None:
             normalized_period = period.strip()[:7]
+            if not normalized_period:
+                raise Scope3ValidationError("period filter cannot be blank.")
             items = [e for e in items if e.period.isoformat().startswith(normalized_period)]
         items.sort(key=lambda e: (e.period, e.created_at), reverse=True)
         return items
@@ -123,10 +136,16 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
     def _build_food_entry(self, payload: Scope3EntryCreate) -> Scope3EntryResponse:
         if payload.food_category_id is None or payload.food_category_id not in FOOD_CATEGORY_BY_ID:
             raise Scope3ValidationError("A valid food_category_id is required for food purchases.")
-        if payload.quantity_kg is None or payload.quantity_kg <= 0:
-            raise Scope3ValidationError("quantity_kg must be greater than zero.")
-        if payload.cost_lkr is not None and payload.cost_lkr < 0:
-            raise Scope3ValidationError("cost_lkr cannot be negative.")
+        if (
+            payload.quantity_kg is None
+            or not math.isfinite(payload.quantity_kg)
+            or payload.quantity_kg <= 0
+        ):
+            raise Scope3ValidationError("quantity_kg must be a finite number greater than zero.")
+        if payload.cost_lkr is not None and (
+            not math.isfinite(payload.cost_lkr) or payload.cost_lkr < 0
+        ):
+            raise Scope3ValidationError("cost_lkr must be a finite non-negative number.")
 
         cat = FOOD_CATEGORY_BY_ID[payload.food_category_id]
         qty = round(float(payload.quantity_kg), 4)
@@ -159,8 +178,12 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
             raise Scope3ValidationError("waste_stream is required for waste haulage.")
         if payload.disposal_route is None:
             raise Scope3ValidationError("disposal_route is required for waste haulage.")
-        if payload.weight_kg is None or payload.weight_kg <= 0:
-            raise Scope3ValidationError("weight_kg must be greater than zero.")
+        if (
+            payload.weight_kg is None
+            or not math.isfinite(payload.weight_kg)
+            or payload.weight_kg <= 0
+        ):
+            raise Scope3ValidationError("weight_kg must be a finite number greater than zero.")
 
         qty = round(float(payload.weight_kg), 4)
         contractor = payload.contractor_name.strip() if payload.contractor_name else None
@@ -187,8 +210,12 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
         )
 
     def _build_laundry_entry(self, payload: Scope3EntryCreate) -> Scope3EntryResponse:
-        if payload.linen_weight_kg is None or payload.linen_weight_kg <= 0:
-            raise Scope3ValidationError("linen_weight_kg must be greater than zero.")
+        if (
+            payload.linen_weight_kg is None
+            or not math.isfinite(payload.linen_weight_kg)
+            or payload.linen_weight_kg <= 0
+        ):
+            raise Scope3ValidationError("linen_weight_kg must be a finite number greater than zero.")
         vendor = payload.vendor_name.strip() if payload.vendor_name else ""
         if not vendor:
             raise Scope3ValidationError("vendor_name is required for outsourced laundry.")
@@ -216,8 +243,12 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
             raise Scope3ValidationError("transport_type is required for guest transport.")
         if payload.vehicle_fuel is None:
             raise Scope3ValidationError("vehicle_fuel is required for guest transport.")
-        if payload.distance_km is None or payload.distance_km <= 0:
-            raise Scope3ValidationError("distance_km must be greater than zero.")
+        if (
+            payload.distance_km is None
+            or not math.isfinite(payload.distance_km)
+            or payload.distance_km <= 0
+        ):
+            raise Scope3ValidationError("distance_km must be a finite number greater than zero.")
         if payload.passenger_count is not None and payload.passenger_count <= 0:
             raise Scope3ValidationError("passenger_count must be greater than zero when provided.")
 

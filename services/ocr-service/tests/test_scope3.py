@@ -1,12 +1,17 @@
+from datetime import date
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.scope3 import (
     AuthenticatedPropertyContext,
+    SCOPE3_DEMO_MODE_ENV,
+    SCOPE3_DEMO_PROPERTY_ID_ENV,
     get_scope3_auth_context,
     get_scope3_repository,
 )
 from app.main import app
-from app.scope3.repository import InMemoryScope3Repository
+from app.schemas.scope3 import Scope3Category, Scope3EntryCreate
+from app.scope3.repository import InMemoryScope3Repository, Scope3ValidationError
 
 
 def _make_auth(
@@ -332,5 +337,232 @@ def test_scope3_property_scoping_blocks_cross_property_reads_and_writes():
             ).status_code
             == 403
         )
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_scope3_fail_closed_rejects_anonymous_requests_without_auth_override(monkeypatch):
+    """Default TestClient with NO auth override must fail closed (401) on GET and POST."""
+    monkeypatch.delenv(SCOPE3_DEMO_MODE_ENV, raising=False)
+    monkeypatch.delenv(SCOPE3_DEMO_PROPERTY_ID_ENV, raising=False)
+
+    repo = InMemoryScope3Repository()
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_scope3_repository] = lambda: repo
+    client = TestClient(app)
+
+    try:
+        # Anonymous GET (unfiltered & filtered) -> 401
+        r_get_all = client.get("/api/v1/scope3/entries")
+        assert r_get_all.status_code == 401
+
+        r_get_prop = client.get("/api/v1/scope3/entries?property_id=prop-cinnamon-wild-yala")
+        assert r_get_prop.status_code == 401
+
+        # Anonymous POST (with and without property_id) -> 401
+        r_post_with_prop = client.post(
+            "/api/v1/scope3/entries",
+            json={
+                "property_id": "prop-cinnamon-wild-yala",
+                "category": "food",
+                "period": "2026-10-01",
+                "food_category_id": 1,
+                "quantity_kg": 25,
+            },
+        )
+        assert r_post_with_prop.status_code == 401
+
+        r_post_no_prop = client.post(
+            "/api/v1/scope3/entries",
+            json={
+                "category": "food",
+                "period": "2026-10-01",
+                "food_category_id": 1,
+                "quantity_kg": 25,
+            },
+        )
+        assert r_post_no_prop.status_code == 401
+
+        # Zero rows persisted on rejected anonymous writes
+        assert repo.list_entries() == []
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_scope3_fail_closed_rejects_blank_malformed_or_unverified_headers(monkeypatch):
+    """Blank, malformed, or spoofed client identity headers must fail closed with 401."""
+    monkeypatch.delenv(SCOPE3_DEMO_MODE_ENV, raising=False)
+    monkeypatch.delenv(SCOPE3_DEMO_PROPERTY_ID_ENV, raising=False)
+
+    repo = InMemoryScope3Repository()
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_scope3_repository] = lambda: repo
+    client = TestClient(app)
+
+    bad_header_sets = [
+        {"Authorization": ""},
+        {"Authorization": "   "},
+        {"Authorization": "Bearer "},
+        {"Authorization": "Basic dXNlcjpwYXNz"},
+        {"Authorization": "Bearer unverified-token"},
+        {"X-User-Id": "   "},
+        {"X-User-Id": "spoofed-admin"},
+        {"X-Property-Memberships": "prop-hotel-a"},
+        {"X-Property-Id": "prop-hotel-a"},
+    ]
+
+    try:
+        for headers in bad_header_sets:
+            assert client.get("/api/v1/scope3/entries", headers=headers).status_code == 401
+            assert (
+                client.post(
+                    "/api/v1/scope3/entries",
+                    headers=headers,
+                    json={
+                        "property_id": "prop-hotel-a",
+                        "category": "food",
+                        "period": "2026-10-01",
+                        "food_category_id": 1,
+                        "quantity_kg": 10,
+                    },
+                ).status_code
+                == 401
+            )
+
+        # Even if explicit demo mode is turned on, malformed/unverified auth headers fail closed
+        monkeypatch.setenv(SCOPE3_DEMO_MODE_ENV, "true")
+        monkeypatch.setenv(SCOPE3_DEMO_PROPERTY_ID_ENV, "prop-demo-only")
+        for headers in bad_header_sets:
+            assert client.get("/api/v1/scope3/entries", headers=headers).status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_scope3_explicit_demo_mode_off_by_default_and_strictly_scoped(monkeypatch):
+    """Demo mode cannot be triggered accidentally and enforces property isolation when enabled."""
+    repo = InMemoryScope3Repository()
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_scope3_repository] = lambda: repo
+    client = TestClient(app)
+
+    try:
+        # Non-'true' values must NOT activate demo mode
+        for non_true in ("", "0", "1", "yes", "false"):
+            monkeypatch.setenv(SCOPE3_DEMO_MODE_ENV, non_true)
+            monkeypatch.setenv(SCOPE3_DEMO_PROPERTY_ID_ENV, "prop-demo-only")
+            assert client.get("/api/v1/scope3/entries").status_code == 401
+
+        # 'true' without SCOPE3_DEMO_PROPERTY_ID must STILL fail closed
+        monkeypatch.setenv(SCOPE3_DEMO_MODE_ENV, "true")
+        monkeypatch.delenv(SCOPE3_DEMO_PROPERTY_ID_ENV, raising=False)
+        assert client.get("/api/v1/scope3/entries").status_code == 401
+
+        # Explicit 'true' + configured property allows ONLY that single property
+        monkeypatch.setenv(SCOPE3_DEMO_PROPERTY_ID_ENV, "prop-demo-only")
+        r_ok = client.post(
+            "/api/v1/scope3/entries",
+            json={
+                "property_id": "prop-demo-only",
+                "category": "food",
+                "period": "2026-10-01",
+                "food_category_id": 1,
+                "quantity_kg": 15,
+            },
+        )
+        assert r_ok.status_code == 201
+        assert client.get("/api/v1/scope3/entries").status_code == 200
+        assert client.get("/api/v1/scope3/entries?property_id=prop-other").status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_scope3_edge_case_validations_return_403_or_422_never_500():
+    """Whitespace property IDs, malformed periods, missing multi-property IDs, and NaN/inf inputs fail cleanly."""
+    repo = InMemoryScope3Repository()
+    multi_auth = _make_auth("usr-multi", "manager", ["prop-hotel-a", "prop-hotel-b"])
+    empty_auth = _make_auth("usr-none", "representative", [])
+    active_auth = {"ctx": multi_auth}
+
+    app.dependency_overrides[get_scope3_repository] = lambda: repo
+    app.dependency_overrides[get_scope3_auth_context] = lambda: active_auth["ctx"]
+    client = TestClient(app)
+
+    try:
+        # Blank/whitespace property_id filter -> 422
+        assert client.get("/api/v1/scope3/entries?property_id=%20%20%20").status_code == 422
+
+        # Blank/invalid period filter -> 422
+        assert client.get("/api/v1/scope3/entries?period=%20%20").status_code == 422
+        assert client.get("/api/v1/scope3/entries?period=not-a-period").status_code == 422
+
+        # Blank/whitespace property_id in POST body -> 422
+        assert (
+            client.post(
+                "/api/v1/scope3/entries",
+                json={
+                    "property_id": "   ",
+                    "category": "food",
+                    "period": "2026-10-01",
+                    "food_category_id": 1,
+                    "quantity_kg": 20,
+                },
+            ).status_code
+            == 422
+        )
+
+        # Multi-property user omitting property_id on POST -> 422
+        assert (
+            client.post(
+                "/api/v1/scope3/entries",
+                json={
+                    "category": "food",
+                    "period": "2026-10-01",
+                    "food_category_id": 1,
+                    "quantity_kg": 20,
+                },
+            ).status_code
+            == 422
+        )
+
+        # Authenticated user with zero property memberships -> 403 on GET & POST
+        active_auth["ctx"] = empty_auth
+        assert client.get("/api/v1/scope3/entries").status_code == 403
+        assert (
+            client.post(
+                "/api/v1/scope3/entries",
+                json={
+                    "property_id": "prop-hotel-a",
+                    "category": "food",
+                    "period": "2026-10-01",
+                    "food_category_id": 1,
+                    "quantity_kg": 20,
+                },
+            ).status_code
+            == 403
+        )
+
+        # Repository-level NaN / Infinity rejection -> Scope3ValidationError (mapped to 422)
+        with pytest.raises(Scope3ValidationError):
+            repo.create_entry(
+                Scope3EntryCreate(
+                    property_id="prop-hotel-a",
+                    category=Scope3Category.FOOD,
+                    period=date(2026, 10, 1),
+                    food_category_id=1,
+                    quantity_kg=float("nan"),
+                ),
+                authorized_property_id="prop-hotel-a",
+            )
+        with pytest.raises(Scope3ValidationError):
+            repo.create_entry(
+                Scope3EntryCreate(
+                    property_id="prop-hotel-a",
+                    category=Scope3Category.FOOD,
+                    period=date(2026, 10, 1),
+                    food_category_id=1,
+                    quantity_kg=float("inf"),
+                ),
+                authorized_property_id="prop-hotel-a",
+            )
     finally:
         app.dependency_overrides.clear()

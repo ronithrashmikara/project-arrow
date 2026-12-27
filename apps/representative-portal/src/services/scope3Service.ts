@@ -22,7 +22,11 @@ import {
   Scope3EntryCreateInput,
   STARTER_FOOD_CATEGORIES,
 } from '../types/scope3';
-import { addLedgerEntry, computeSha256 } from './ledgerStore';
+import {
+  addLedgerEntry,
+  computeSha256,
+  markScope3LedgerEntrySynced,
+} from './ledgerStore';
 import { DEFAULT_PROPERTY_ID } from './waterService';
 
 const API_BASE_URL = 'http://localhost:8000/api/v1';
@@ -205,13 +209,33 @@ export function reconcilePropertyEntries(
   remoteEntries: Scope3Entry[],
 ): Scope3Entry[] {
   const byId = new Map<string, Scope3Entry>();
+  const localById = new Map<string, Scope3Entry>();
+  for (const local of localEntries) {
+    localById.set(local.id, local);
+  }
+
+  const syncedClientIds = new Set<string>();
 
   for (const remote of remoteEntries) {
-    byId.set(remote.id, { ...remote, sync_status: 'synced' });
+    const existingLocal = localById.get(remote.id);
+    const merged: Scope3Entry = {
+      ...remote,
+      client_id: remote.client_id ?? existingLocal?.client_id ?? undefined,
+      sync_status: 'synced',
+    };
+    byId.set(remote.id, merged);
+    if (merged.client_id) {
+      syncedClientIds.add(merged.client_id);
+    }
   }
 
   for (const local of localEntries) {
-    if (isPendingStatus(local.sync_status) && !byId.has(local.id)) {
+    const localClientId = local.client_id ?? local.id;
+    if (
+      isPendingStatus(local.sync_status) &&
+      !byId.has(local.id) &&
+      !syncedClientIds.has(localClientId)
+    ) {
       byId.set(local.id, local);
     }
   }
@@ -242,6 +266,12 @@ async function extractHttpErrorDetail(res: Response, fallback: string): Promise<
 }
 
 function buildHttpError(status: number, detail: string): Scope3HttpError {
+  if (status === 401) {
+    return new Scope3HttpError(
+      401,
+      detail || 'Authentication required. Please sign in to access Scope 3 records.',
+    );
+  }
   if (status === 403) {
     return new Scope3HttpError(
       403,
@@ -334,6 +364,7 @@ function buildPendingLocalEntry(
 
     return {
       id,
+      client_id: id,
       property_id: input.property_id,
       submission_id: input.submission_id ?? null,
       category: 'food',
@@ -363,6 +394,7 @@ function buildPendingLocalEntry(
 
     return {
       id,
+      client_id: id,
       property_id: input.property_id,
       submission_id: input.submission_id ?? null,
       category: 'waste',
@@ -388,6 +420,7 @@ function buildPendingLocalEntry(
 
     return {
       id,
+      client_id: id,
       property_id: input.property_id,
       submission_id: input.submission_id ?? null,
       category: 'laundry',
@@ -412,6 +445,7 @@ function buildPendingLocalEntry(
 
   return {
     id,
+    client_id: id,
     property_id: input.property_id,
     submission_id: input.submission_id ?? null,
     category: 'transport',
@@ -590,6 +624,10 @@ export async function createScope3Entry(params: {
 
   // Persist into per-property local store FIRST; quota/write errors propagate before ledger or success
   const store = readScope3Store();
+  const previousStoreSnapshot: Scope3PropertyStore = {
+    version: 2,
+    byProperty: { ...store.byProperty },
+  };
   const targetPropertyId = savedEntry.property_id;
   const existingForProperty = store.byProperty[targetPropertyId] ?? [];
   const updatedForProperty = sortNewestFirst([
@@ -605,45 +643,295 @@ export async function createScope3Entry(params: {
     },
   });
 
-  // Record into Confirmed Ledger History only after persistence succeeds
+  // Record into Confirmed Ledger History; roll back local Scope 3 store if ledger persistence fails
   const evidenceHash =
     savedEntry.evidence?.file_hash || (await computeSha256(JSON.stringify(savedEntry)));
   const categoryPrefix = SCOPE3_CATEGORY_LABELS[savedEntry.category];
+  const clientCorrelationId = savedEntry.client_id ?? savedEntry.id;
+  const isEntryPending = isPendingStatus(savedEntry.sync_status);
 
-  addLedgerEntry({
-    id: `scope3-${savedEntry.id}`,
-    source: 'manual_entry',
-    category: `${categoryPrefix} · ${savedEntry.display_label}`,
-    scope: 'Scope 3',
-    summaryValue: `${savedEntry.quantity.toLocaleString()} ${savedEntry.unit}`,
-    numericValue: savedEntry.quantity,
-    unit: savedEntry.unit,
-    periodOrDate: savedEntry.period.slice(0, 7),
-    accountOrRef:
-      savedEntry.supplier ||
-      savedEntry.contractor_name ||
-      savedEntry.vendor_name ||
-      savedEntry.sub_label ||
-      undefined,
-    submittedBy: savedEntry.recorded_by || 'Hotel Sustainability Rep',
-    timestamp: savedEntry.created_at,
-    evidenceHash,
-    syncStatus: isPendingStatus(savedEntry.sync_status) ? 'queued_offline' : 'synced',
-    details: {
-      scope3_category: savedEntry.category,
-      display_label: savedEntry.display_label,
-      sub_label: savedEntry.sub_label,
-      estimated_co2e_kg: savedEntry.estimated_co2e_kg,
-      cost_lkr: savedEntry.cost_lkr,
-      waste_stream: savedEntry.waste_stream,
-      disposal_route: savedEntry.disposal_route,
-      transport_type: savedEntry.transport_type,
-      vehicle_fuel: savedEntry.vehicle_fuel,
-      passenger_count: savedEntry.passenger_count,
-      photo_attached: Boolean(savedEntry.evidence),
-      notes: savedEntry.notes,
-    },
-  });
+  try {
+    addLedgerEntry(
+      {
+        id: `scope3-${clientCorrelationId}`,
+        source: 'manual_entry',
+        category: `${categoryPrefix} · ${savedEntry.display_label}`,
+        scope: 'Scope 3',
+        summaryValue: `${savedEntry.quantity.toLocaleString()} ${savedEntry.unit}`,
+        numericValue: savedEntry.quantity,
+        unit: savedEntry.unit,
+        periodOrDate: savedEntry.period.slice(0, 7),
+        accountOrRef:
+          savedEntry.supplier ||
+          savedEntry.contractor_name ||
+          savedEntry.vendor_name ||
+          savedEntry.sub_label ||
+          undefined,
+        submittedBy: savedEntry.recorded_by || 'Hotel Sustainability Rep',
+        timestamp: savedEntry.created_at,
+        evidenceHash,
+        syncStatus: isEntryPending ? 'queued_offline' : 'synced',
+        details: {
+          managed_sync: 'scope3',
+          scope3_client_id: clientCorrelationId,
+          server_entry_id: isEntryPending ? undefined : savedEntry.id,
+          scope3_category: savedEntry.category,
+          display_label: savedEntry.display_label,
+          sub_label: savedEntry.sub_label,
+          estimated_co2e_kg: savedEntry.estimated_co2e_kg,
+          cost_lkr: savedEntry.cost_lkr,
+          waste_stream: savedEntry.waste_stream,
+          disposal_route: savedEntry.disposal_route,
+          transport_type: savedEntry.transport_type,
+          vehicle_fuel: savedEntry.vehicle_fuel,
+          passenger_count: savedEntry.passenger_count,
+          photo_attached: Boolean(savedEntry.evidence),
+          notes: savedEntry.notes,
+        },
+      },
+      { throwOnStorageError: true },
+    );
+  } catch (err: unknown) {
+    try {
+      writeScope3Store(previousStoreSnapshot);
+    } catch {
+      // Best-effort rollback when storage itself is full
+    }
+    throw new Scope3StorageError(
+      'Unable to record Scope 3 entry in Confirmed Ledger (browser storage quota may be exceeded). Remove or compress large receipt photos and try again.',
+      err,
+    );
+  }
 
   return savedEntry;
+}
+
+/** Reconstruct the backend POST payload from a locally queued Scope 3 entry. */
+export function toCreateInputFromPendingEntry(entry: Scope3Entry): Scope3EntryCreateInput {
+  const base: Scope3EntryCreateInput = {
+    property_id: entry.property_id,
+    submission_id: entry.submission_id ?? null,
+    category: entry.category,
+    period: entry.period,
+    notes: entry.notes ?? null,
+    recorded_by: entry.recorded_by ?? null,
+    evidence: entry.evidence ?? null,
+  };
+
+  if (entry.category === 'food') {
+    return {
+      ...base,
+      food_category_id: entry.food_category_id ?? null,
+      quantity_kg: entry.quantity,
+      supplier: entry.supplier ?? null,
+      cost_lkr: entry.cost_lkr ?? null,
+    };
+  }
+  if (entry.category === 'waste') {
+    return {
+      ...base,
+      waste_stream: entry.waste_stream ?? null,
+      disposal_route: entry.disposal_route ?? null,
+      weight_kg: entry.quantity,
+      contractor_name: entry.contractor_name ?? null,
+    };
+  }
+  if (entry.category === 'laundry') {
+    return {
+      ...base,
+      linen_weight_kg: entry.quantity,
+      vendor_name: entry.vendor_name ?? null,
+    };
+  }
+  return {
+    ...base,
+    transport_type: entry.transport_type ?? null,
+    vehicle_fuel: entry.vehicle_fuel ?? null,
+    distance_km: entry.quantity,
+    passenger_count: entry.passenger_count ?? null,
+  };
+}
+
+export interface Scope3SyncErrorItem {
+  entryId: string;
+  propertyId: string;
+  status?: number;
+  message: string;
+}
+
+export interface Scope3SyncResult {
+  attempted: number;
+  synced: number;
+  failed: number;
+  errors: Scope3SyncErrorItem[];
+}
+
+/** Count locally queued Scope 3 entries awaiting server acknowledgement. */
+export function countPendingScope3Entries(propertyId?: string): number {
+  const store = readScope3Store();
+  if (propertyId) {
+    return (store.byProperty[propertyId] ?? []).filter((e) => isPendingStatus(e.sync_status)).length;
+  }
+  return Object.values(store.byProperty).reduce(
+    (sum, list) => sum + list.filter((e) => isPendingStatus(e.sync_status)).length,
+    0,
+  );
+}
+
+let activeScope3SyncPromise: Promise<Scope3SyncResult> | null = null;
+
+/**
+ * Ack-based replay for locally queued Scope 3 entries:
+ * - Sends each pending entry to `POST /api/v1/scope3/entries`.
+ * - ONLY on a `2xx` server acknowledgement transitions BOTH stores:
+ *     1. `scope3Service` store (`pending` -> `synced`, updated with authoritative server ID)
+ *     2. `ledgerStore` (`queued_offline` -> `synced`, matched in-place by client correlation ID)
+ * - On non-2xx HTTP responses (`401`, `403`, `422`, `500`) or network/transport errors,
+ *   leaves BOTH stores un-promoted with zero duplicates.
+ * - Safe and idempotent to call repeatedly after previous syncs succeed.
+ */
+export async function syncPendingScope3Entries(
+  options: { propertyId?: string; isOnline?: boolean } = {},
+): Promise<Scope3SyncResult> {
+  const isOnline =
+    options.isOnline ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
+  if (!isOnline) {
+    return { attempted: 0, synced: 0, failed: 0, errors: [] };
+  }
+
+  if (activeScope3SyncPromise) {
+    return activeScope3SyncPromise;
+  }
+
+  const runSync = async (): Promise<Scope3SyncResult> => {
+    const initialStore = readScope3Store();
+    const targetProperties = options.propertyId
+      ? [options.propertyId]
+      : Object.keys(initialStore.byProperty);
+
+    const pendingQueue: Scope3Entry[] = [];
+    for (const propId of targetProperties) {
+      const list = initialStore.byProperty[propId] ?? [];
+      const pendingForProp = list
+        .filter((e) => isPendingStatus(e.sync_status))
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      pendingQueue.push(...pendingForProp);
+    }
+
+    if (pendingQueue.length === 0) {
+      return { attempted: 0, synced: 0, failed: 0, errors: [] };
+    }
+
+    let synced = 0;
+    let failed = 0;
+    const errors: Scope3SyncErrorItem[] = [];
+
+    for (const pendingEntry of pendingQueue) {
+      const payload = toCreateInputFromPendingEntry(pendingEntry);
+
+      let remote: Scope3Entry;
+      try {
+        const res = await fetchWithTimeout(`${API_BASE_URL}/scope3/entries`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+
+        if (!res.ok) {
+          const detail = await extractHttpErrorDetail(res, '');
+          const httpErr = buildHttpError(res.status, detail);
+          failed += 1;
+          errors.push({
+            entryId: pendingEntry.id,
+            propertyId: pendingEntry.property_id,
+            status: res.status,
+            message: httpErr.message,
+          });
+          continue;
+        }
+
+        remote = (await res.json()) as Scope3Entry;
+      } catch (err: unknown) {
+        failed += 1;
+        errors.push({
+          entryId: pendingEntry.id,
+          propertyId: pendingEntry.property_id,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Network error while syncing pending Scope 3 entry.',
+        });
+        continue;
+      }
+
+      const clientId = pendingEntry.client_id ?? pendingEntry.id;
+      const confirmedEntry: Scope3Entry = {
+        ...remote,
+        client_id: clientId,
+        sync_status: 'synced',
+      };
+
+      const latestStore = readScope3Store();
+      const previousSnapshot: Scope3PropertyStore = {
+        version: 2,
+        byProperty: { ...latestStore.byProperty },
+      };
+      const propList = latestStore.byProperty[pendingEntry.property_id] ?? [];
+      const deduplicated = propList.filter(
+        (e) =>
+          e.id !== pendingEntry.id &&
+          e.id !== confirmedEntry.id &&
+          (e.client_id ?? e.id) !== clientId,
+      );
+      const nextPropList = sortNewestFirst([confirmedEntry, ...deduplicated]);
+
+      try {
+        writeScope3Store({
+          version: 2,
+          byProperty: {
+            ...latestStore.byProperty,
+            [pendingEntry.property_id]: nextPropList,
+          },
+        });
+
+        markScope3LedgerEntrySynced({
+          clientEntryId: clientId,
+          serverEntryId: confirmedEntry.id,
+          syncedAt: confirmedEntry.created_at,
+          evidenceHash: confirmedEntry.evidence?.file_hash,
+          throwOnStorageError: true,
+        });
+
+        synced += 1;
+      } catch (storageErr: unknown) {
+        try {
+          writeScope3Store(previousSnapshot);
+        } catch {
+          // Best-effort rollback
+        }
+        failed += 1;
+        errors.push({
+          entryId: pendingEntry.id,
+          propertyId: pendingEntry.property_id,
+          message:
+            storageErr instanceof Error
+              ? storageErr.message
+              : 'Unable to update local storage after server sync.',
+        });
+      }
+    }
+
+    return {
+      attempted: pendingQueue.length,
+      synced,
+      failed,
+      errors,
+    };
+  };
+
+  activeScope3SyncPromise = runSync().finally(() => {
+    activeScope3SyncPromise = null;
+  });
+
+  return activeScope3SyncPromise;
 }

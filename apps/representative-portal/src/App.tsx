@@ -25,6 +25,7 @@ import {
   subscribeToLedger,
   syncOfflineManualEntries,
 } from './services/ledgerStore';
+import { syncPendingScope3Entries } from './services/scope3Service';
 import {
   Camera,
   CheckCircle2,
@@ -105,6 +106,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (isOnline) {
       syncOfflineManualEntries();
+      void syncPendingScope3Entries({ isOnline: true });
       const pending = queue.filter((b) => b.status === 'pending' || b.status === 'failed');
       if (pending.length > 0 && !isSyncing) {
         handleSync();
@@ -123,6 +125,7 @@ export const App: React.FC = () => {
         }
       });
       syncOfflineManualEntries();
+      await syncPendingScope3Entries({ isOnline: true });
     } catch {}
     setIsSyncing(false);
   };

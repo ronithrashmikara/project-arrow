@@ -87,10 +87,13 @@ self.addEventListener('sync', (event) => {
     self.clients
       .matchAll({ type: 'window', includeUncontrolled: true })
       .then((clients) => {
+        // Notify open portal tabs; if no window clients are open during the sync event,
+        // the portal inspects IndexedDB on startup to recover missed wake-ups automatically.
         clients.forEach((client) => {
           client.postMessage({
             type: 'ARROW_BG_SYNC_TRIGGER',
             tag: event.tag,
+            triggeredAt: Date.now(),
           });
         });
       }),

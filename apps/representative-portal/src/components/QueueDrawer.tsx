@@ -16,6 +16,7 @@ import {
 import { QueuedBill, DraftExtractionResult } from '../types/ocr';
 import {
   clearSyncedBills,
+  hasActiveLease,
   hasExhaustedRetries,
   isPendingOrFailed,
   MAX_SYNC_RETRIES,
@@ -31,6 +32,7 @@ interface QueueDrawerProps {
   queue: QueuedBill[];
   isOnline: boolean;
   onSelectDraft: (draft: DraftExtractionResult, previewUrl: string) => void;
+  onBillSynced?: (bill: QueuedBill, draft: DraftExtractionResult) => void;
 }
 
 export const QueueDrawer: React.FC<QueueDrawerProps> = ({
@@ -39,6 +41,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
   queue,
   isOnline,
   onSelectDraft,
+  onBillSynced,
 }) => {
   const [syncing, setSyncing] = useState<boolean>(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
@@ -47,7 +50,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
   if (!isOpen) return null;
 
   const bgSyncAvailable = isBackgroundSyncSupported();
-  const pendingCount = queue.filter(isPendingOrFailed).length;
+  const pendingCount = queue.filter((b) => isPendingOrFailed(b)).length;
   const syncedCount = queue.filter((b) => b.status === 'synced').length;
 
   const handleManualSync = async () => {
@@ -59,7 +62,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
     setSyncing(true);
     setSyncMsg(null);
     try {
-      const res = await syncQueue(undefined, { forceRetryExhausted: true });
+      const res = await syncQueue(onBillSynced, { forceRetryExhausted: true });
       setSyncMsg(
         `Sync complete: ${res.synced} synced${res.failed > 0 ? `, ${res.failed} failed` : ''}.`,
       );
@@ -77,7 +80,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
     setRetryingId(item.id);
     setSyncMsg(null);
     try {
-      const ok = await retryQueuedBill(item.id);
+      const ok = await retryQueuedBill(item.id, onBillSynced);
       setSyncMsg(
         ok
           ? `"${item.fileName}" synced successfully.`
@@ -194,7 +197,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
               const maxRetries = item.maxRetries ?? MAX_SYNC_RETRIES;
               const retries = item.retryCount ?? 0;
               const errorText = item.lastError || item.error;
-              const isItemRetrying = retryingId === item.id || item.status === 'syncing';
+              const isItemRetrying = retryingId === item.id || hasActiveLease(item);
 
               return (
                 <div

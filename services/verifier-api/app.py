@@ -1,6 +1,7 @@
 import os
 import uuid
 from datetime import datetime, timezone
+from evidence.anchoring import anchor_root
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -173,3 +174,24 @@ def public_proof(statement_id: str):
         "algorithm": s["algorithm"],
         "signature_valid": verify_statement(s),
     }
+    # ---------- Deliverable 5: Polygon anchoring ----------
+
+@app.post("/batches/{batch_id}/anchor")
+def anchor_one_batch(batch_id: str):
+    """Anchor a single sealed batch's Merkle root."""
+    try:
+        return store.anchor_batch(batch_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/batches/anchor-all")
+def anchor_all_batches():
+    """Anchor all unanchored sealed batches (called by nightly job)."""
+    return {"anchored": store.anchor_unanchored()}
+
+
+@app.get("/batches/anchored")
+def list_anchored():
+    """List batches that have been anchored."""
+    return [b for b in store.list_batches() if b.get("anchored")]

@@ -152,3 +152,35 @@ class EvidenceStore:
 
     def list_signed_statements(self) -> list[dict[str, Any]]:
         return self._load()["signed_statements"]
+
+            # ---------- Deliverable 5: Polygon anchoring ----------
+
+    def anchor_batch(self, batch_id: str) -> dict[str, Any]:
+        from evidence.anchoring import anchor_root
+
+        db = self._load()
+        for b in db["batches"]:
+            if b["batch_id"] == batch_id:
+                if b.get("anchored"):
+                    return {
+                        "batch_id": batch_id,
+                        "already_anchored": True,
+                        "tx_hash": b.get("anchor_tx"),
+                    }
+                res = anchor_root(batch_id, b["root"])
+                b["anchored"] = bool(res.get("tx_hash"))
+                b["anchor_tx"] = res.get("tx_hash")
+                b["anchor_mode"] = res.get("mode")
+                b["anchored_at"] = res.get("anchored_at")
+                self._save(db)
+                return {**res, "already_anchored": False}
+        raise KeyError(f"Batch not found: {batch_id}")
+
+    def anchor_unanchored(self) -> list[dict[str, Any]]:
+        """Nightly job: anchor all sealed batches that aren't on-chain yet."""
+        db = self._load()
+        results = []
+        for b in db["batches"]:
+            if not b.get("anchored"):
+                results.append(self.anchor_batch(b["batch_id"]))
+        return results

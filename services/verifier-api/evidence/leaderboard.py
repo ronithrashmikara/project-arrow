@@ -1,9 +1,14 @@
-"""Deliverable 9: Private leaderboard engine (occupancy & weather normalised)."""
+"""Deliverable 9: Private leaderboard engine (occupancy & weather normalised).
+
+- view = "verifier": include hotel_name
+- view = "owner": pseudonyms only
+- Groups < 5 properties are suppressed (privacy)
+"""
 from __future__ import annotations
 
 from typing import Any
 
-MIN_GROUP_SIZE = 5  # small-group suppression (proposal requirement)
+MIN_GROUP_SIZE = 5
 
 
 def normalise_intensity(
@@ -12,7 +17,6 @@ def normalise_intensity(
     occupancy: float | None = None,
     weather_factor: float | None = None,
 ) -> float | None:
-    """kg CO2e per guest night, optionally normalised by occupancy & weather."""
     if guest_nights <= 0:
         return None
     base = emissions_kg / guest_nights
@@ -23,8 +27,7 @@ def normalise_intensity(
     return round(base, 3)
 
 
-def build_leaderboard(entries: list[dict[str, Any]]) -> dict[str, Any]:
-    """Group by category + size_band; suppress groups smaller than MIN_GROUP_SIZE."""
+def build_leaderboard(entries: list[dict[str, Any]], view: str = "owner") -> dict[str, Any]:
     scored = []
     for e in entries:
         score = normalise_intensity(
@@ -33,13 +36,16 @@ def build_leaderboard(entries: list[dict[str, Any]]) -> dict[str, Any]:
             e.get("occupancy"),
             e.get("weather_factor"),
         )
-        scored.append({
+        item = {
             "property_id": e.get("property_id"),
             "pseudonym": e.get("pseudonym") or f"Property-{str(e.get('property_id'))[:6]}",
             "category": e.get("category"),
             "size_band": e.get("size_band"),
             "normalised_intensity": score,
-        })
+        }
+        if view == "verifier":
+            item["hotel_name"] = e.get("hotel_name") or e.get("name")
+        scored.append(item)
 
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for s in scored:

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Leaf, Trophy, Medal, RefreshCw, EyeOff } from "lucide-react";
 import EditableList, { makeCrud } from "../../components/EditableList";
 import { api } from "../../api";
@@ -16,17 +16,6 @@ const INITIAL_PRIVACY = [
   { id: 4, text: "Self-declared data is labelled and cannot lift a hotel into Gold." },
 ];
 
-// Demo entries (in production these come from the GHG engine + database).
-const DEMO_ENTRIES = [
-  { property_id: "H1", pseudonym: "Hotel A", category: "Star Class", size_band: "Large", emissions_kg: 142000, guest_nights: 10000, occupancy: 0.72, weather_factor: 1.0 },
-  { property_id: "H2", pseudonym: "Hotel B", category: "Star Class", size_band: "Large", emissions_kg: 151000, guest_nights: 10000, occupancy: 0.68, weather_factor: 1.0 },
-  { property_id: "H3", pseudonym: "Hotel C", category: "Star Class", size_band: "Large", emissions_kg: 168000, guest_nights: 10000, occupancy: 0.75, weather_factor: 1.0 },
-  { property_id: "H4", pseudonym: "Hotel D", category: "Star Class", size_band: "Large", emissions_kg: 175000, guest_nights: 10000, occupancy: 0.70, weather_factor: 1.0 },
-  { property_id: "H5", pseudonym: "Hotel E", category: "Star Class", size_band: "Large", emissions_kg: 190000, guest_nights: 10000, occupancy: 0.65, weather_factor: 1.0 },
-  { property_id: "B1", pseudonym: "Boutique 1", category: "Boutique", size_band: "Small", emissions_kg: 12000, guest_nights: 1200, occupancy: 0.6 },
-  { property_id: "B2", pseudonym: "Boutique 2", category: "Boutique", size_band: "Small", emissions_kg: 13500, guest_nights: 1200, occupancy: 0.58 },
-];
-
 const rankIcon = (rank) => {
   if (rank === 1) return <Trophy className="text-sunset-gold" size={18} />;
   if (rank === 2) return <Medal className="text-soft-glass" size={18} />;
@@ -35,7 +24,8 @@ const rankIcon = (rank) => {
 };
 
 const th = "p-4 font-medium";
-const thead = "text-[11px] text-soft-glass uppercase tracking-wider border-b border-white/10 bg-forest-shadow/50";
+const thead =
+  "text-[11px] text-soft-glass uppercase tracking-wider border-b border-white/10 bg-forest-shadow/50";
 
 export default function Leaderboard() {
   const [scoring, setScoring] = useState(INITIAL_SCORING);
@@ -43,47 +33,77 @@ export default function Leaderboard() {
   const scoringCrud = makeCrud(setScoring);
   const privacyCrud = makeCrud(setPrivacy);
 
+  const [view, setView] = useState("verifier"); // verifier | owner
   const [board, setBoard] = useState(null);
+  const [connected, setConnected] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const compute = async () => {
+  const load = async (v = view) => {
     setLoading(true);
     setError("");
     try {
-      const res = await api.computeLeaderboard(DEMO_ENTRIES);
-      setBoard(res);
+      const res = await api.getLeaderboard(v);
+      setConnected(Boolean(res.connected));
+      setBoard(res.groups || {});
     } catch (e) {
-      setError(e.message || "Failed to compute leaderboard");
+      setError(e.message || "Failed to load leaderboard");
     } finally {
       setLoading(false);
     }
   };
 
-  const groups = useMemo(() => {
-    if (!board) return [];
-    return Object.values(board);
-  }, [board]);
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
+
+  const groups = useMemo(() => (board ? Object.values(board) : []), [board]);
 
   return (
     <div className="max-w-5xl mx-auto w-full space-y-8">
-      <div className="flex justify-between items-end">
+      <div className="flex justify-between items-end gap-4 flex-wrap">
         <div>
           <h2 className="text-2xl font-bold text-white-text mb-1 flex items-center gap-2">
             <Leaf className="text-electric-emerald" size={24} /> Leaderboard
           </h2>
           <p className="text-soft-glass text-sm">
-            Private leaderboard: normalised kg CO₂e per guest night, grouped by category &amp; size band.
-            Groups with fewer than 5 properties are suppressed.
+            Normalised kg CO₂e per guest night, grouped by category &amp; size band. Groups with fewer than 5
+            properties are suppressed.
           </p>
         </div>
-        <button
-          onClick={compute}
-          disabled={loading}
-          className="px-4 py-2 rounded-md bg-electric-emerald text-midnight font-bold text-xs hover:bg-luminous-mint transition flex items-center gap-2 disabled:opacity-40"
-        >
-          <RefreshCw size={14} /> {loading ? "Computing…" : "Compute leaderboard"}
-        </button>
+
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-md border border-white/10 overflow-hidden text-xs">
+            <button
+              onClick={() => setView("verifier")}
+              className={`px-3 py-1.5 ${
+                view === "verifier"
+                  ? "bg-electric-emerald text-midnight font-bold"
+                  : "text-soft-glass hover:bg-white/5"
+              }`}
+            >
+              Verifier view
+            </button>
+            <button
+              onClick={() => setView("owner")}
+              className={`px-3 py-1.5 ${
+                view === "owner"
+                  ? "bg-electric-emerald text-midnight font-bold"
+                  : "text-soft-glass hover:bg-white/5"
+              }`}
+            >
+              Owner preview
+            </button>
+          </div>
+          <button
+            onClick={() => load()}
+            disabled={loading}
+            className="px-4 py-2 rounded-md bg-electric-emerald text-midnight font-bold text-xs hover:bg-luminous-mint transition flex items-center gap-2 disabled:opacity-40"
+          >
+            <RefreshCw size={14} /> {loading ? "Loading…" : "Refresh"}
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -92,10 +112,22 @@ export default function Leaderboard() {
         </div>
       )}
 
-      {!board ? (
+      {connected === false && (
+        <div className="glass-panel rounded-xl p-4 border border-sunset-gold/30 text-xs text-soft-glass">
+          <p className="text-sunset-gold font-semibold mb-1">Database not connected</p>
+          <p>
+            Set <span className="font-mono text-white-text">DATABASE_URL</span> in{" "}
+            <span className="font-mono text-white-text">services/verifier-api</span> to load real leaderboard
+            data from the team PostgreSQL schema (properties + verified emission_results).
+          </p>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="glass-panel rounded-xl p-8 text-center text-soft-glass text-sm">Loading…</div>
+      ) : !board || groups.length === 0 ? (
         <div className="glass-panel rounded-xl p-8 text-center text-soft-glass text-sm">
-          Click <span className="text-white-text">Compute leaderboard</span> to call{" "}
-          <span className="font-mono">POST /leaderboard/compute</span> with demo entries.
+          No leaderboard data yet.
         </div>
       ) : (
         <div className="space-y-6">
@@ -127,20 +159,29 @@ export default function Leaderboard() {
                   <thead className={thead}>
                     <tr>
                       <th className={`${th} w-16 text-center`}>Rank</th>
-                      <th className={th}>Property (pseudonym)</th>
+                      <th className={th}>
+                        {view === "verifier" ? "Hotel (verifier view)" : "Property (anonymous)"}
+                      </th>
                       <th className={th}>Normalised intensity</th>
                       <th className={th}>kg CO₂e / guest night</th>
                     </tr>
                   </thead>
                   <tbody>
                     {g.entries.map((e) => (
-                      <tr key={e.property_id} className="border-b border-white/5 hover:bg-white/5 transition-colors text-xs">
+                      <tr
+                        key={e.property_id}
+                        className="border-b border-white/5 hover:bg-white/5 transition-colors text-xs"
+                      >
                         <td className="p-4">
                           <div className="flex justify-center">{rankIcon(e.rank)}</div>
                         </td>
-                        <td className="p-4 font-medium text-white-text text-sm">{e.pseudonym}</td>
+                        <td className="p-4 font-medium text-white-text text-sm">
+                          {view === "verifier" ? e.hotel_name || e.pseudonym : e.pseudonym}
+                        </td>
                         <td className="p-4 text-soft-glass">{e.normalised_intensity ?? "—"}</td>
-                        <td className="p-4 text-white-text">{e.normalised_intensity?.toFixed(2) ?? "—"}</td>
+                        <td className="p-4 text-white-text">
+                          {e.normalised_intensity?.toFixed(2) ?? "—"}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -160,7 +201,9 @@ export default function Leaderboard() {
             items={scoring}
             {...scoringCrud}
             placeholder="Add a scoring rule..."
-            renderBullet={(it, i) => <span className="text-electric-emerald font-bold w-4 shrink-0">{i + 1}.</span>}
+            renderBullet={(it, i) => (
+              <span className="text-electric-emerald font-bold w-4 shrink-0">{i + 1}.</span>
+            )}
           />
         </div>
 

@@ -6,6 +6,7 @@ from evidence.certification import evaluate_certification
 from evidence.leaderboard import build_leaderboard
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from evidence.db_sync import db_available, fetch_leaderboard_entries
 
 from evidence import sha256_bytes
 from evidence.anomaly import score_batch, score_item
@@ -255,9 +256,25 @@ def certification_evaluate(payload: dict):
         on_time_submissions=payload.get("on_time_submissions", False),
     )
 
-
 # ---------- Deliverable 9: Private normalised leaderboard ----------
 
 @app.post("/leaderboard/compute")
 def leaderboard_compute(payload: dict):
-    return build_leaderboard(payload.get("entries", []))
+    view = payload.get("view", "owner")
+    entries = payload.get("entries", [])
+    return build_leaderboard(entries, view=view)
+
+
+@app.get("/leaderboard")
+def leaderboard_from_db(view: str = "owner"):
+    if not db_available():
+        return {
+            "connected": False,
+            "message": "DATABASE_URL not set",
+            "groups": {},
+        }
+    entries = fetch_leaderboard_entries()
+    return {
+        "connected": True,
+        "groups": build_leaderboard(entries, view=view),
+    }

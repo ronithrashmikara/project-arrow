@@ -34,8 +34,7 @@ export const api = {
     if (submissionId) fd.append("submission_id", submissionId);
     return req("/evidence/register", { method: "POST", body: fd });
   },
-  deletePending: (sha) =>
-    req(`/evidence/pending/${sha}`, { method: "DELETE" }),
+  deletePending: (sha) => req(`/evidence/pending/${sha}`, { method: "DELETE" }),
   verifyEvidence: (file) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -50,8 +49,7 @@ export const api = {
   // Batches / Merkle / anchoring
   sealBatch: () => req("/batches/seal", { method: "POST" }),
   getBatches: () => req("/batches"),
-  anchorBatch: (batchId) =>
-    req(`/batches/${batchId}/anchor`, { method: "POST" }),
+  anchorBatch: (batchId) => req(`/batches/${batchId}/anchor`, { method: "POST" }),
   anchorAll: () => req("/batches/anchor-all", { method: "POST" }),
   getAnchored: () => req("/batches/anchored"),
 
@@ -65,9 +63,13 @@ export const api = {
   evaluateCertification: (payload) =>
     req("/certification/evaluate", json("POST", payload)),
 
-  // Leaderboard
-  computeLeaderboard: (entries) =>
-    req("/leaderboard/compute", json("POST", { entries })),
+  // Leaderboard — DB-backed (view = "verifier" or "owner")
+  getLeaderboard: (view = "owner") =>
+    req(`/leaderboard?view=${encodeURIComponent(view)}`),
+
+  // Leaderboard — compute from provided entries (tests / manual)
+  computeLeaderboard: (entries, view = "owner") =>
+    req("/leaderboard/compute", json("POST", { entries, view })),
 
   // Threads + audit
   createThread: (payload) => req("/threads", json("POST", payload)),

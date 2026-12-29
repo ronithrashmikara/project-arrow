@@ -9,8 +9,12 @@ from fastapi.testclient import TestClient
 
 from app.api.deps import get_ocr_router
 from app.engines.base_engine import OCREngineUnavailableError
-from app.engines.router import DualEngineRouter
-from app.engines.trocr_engine import build_trocr_char_confidences
+from app.engines.router import DualEngineRouter, align_char_confidences_to_text
+from app.engines.trocr_engine import (
+    TrOCREngine,
+    align_trocr_token_spans,
+    build_trocr_char_confidences,
+)
 from app.main import app
 from app.schemas.ocr import BoundingBox, CharacterConfidence, OCRToken
 
@@ -74,15 +78,265 @@ def test_trocr_char_confidences_preserves_low_confidence_digits():
     assert chars[2].is_low_confidence is True
     assert chars[2].confidence == 0.62
 
-    # Multi-character token scores map proportionally without washing out shaky tail digits
-    _, interp_chars = build_trocr_char_confidences(
+    # Explicit multi-character token spans map each token's score to its exact characters
+    _, span_chars = build_trocr_char_confidences(
+        decoded_text="9987",
+        token_confidences=[0.95, 0.58],
+        low_char_threshold=0.75,
+        digit_threshold=0.85,
+        token_spans=[("99", 0.95), ("87", 0.58)],
+    )
+    assert [c.char for c in span_chars] == ["9", "9", "8", "7"]
+    assert span_chars[0].is_low_confidence is False
+    assert span_chars[1].is_low_confidence is False
+    assert span_chars[2].is_low_confidence is True
+    assert span_chars[3].is_low_confidence is True
+
+    # Without span boundaries, mismatched lengths never guess positions proportionally
+    _, conservative_chars = build_trocr_char_confidences(
         decoded_text="9987",
         token_confidences=[0.95, 0.58],
         low_char_threshold=0.75,
         digit_threshold=0.85,
     )
-    assert interp_chars[0].is_low_confidence is False
-    assert interp_chars[3].is_low_confidence is True
+    assert all(c.confidence == 0.58 and c.is_low_confidence for c in conservative_chars)
+
+
+def test_trocr_uneven_token_spans_with_eos_flags_exact_digit():
+    """Regression: tokens [123, 4, EOS] with scores [0.99, 0.35, 0.99] must flag '4' at 0.35, not '3'."""
+    BOS_ID = 0
+    PAD_ID = 1
+    EOS_ID = 2
+    TOK_123 = 3
+    TOK_4 = 4
+    vocab = {
+        BOS_ID: "",
+        PAD_ID: "",
+        EOS_ID: "",
+        TOK_123: "123",
+        TOK_4: "4",
+    }
+
+    def decode_ids(ids: List[int]) -> str:
+        return "".join(vocab.get(i, "") for i in ids if i not in {BOS_ID, PAD_ID, EOS_ID})
+
+    # 1. Direct span alignment check
+    decoded, seq_conf, chars = align_trocr_token_spans(
+        token_ids=[TOK_123, TOK_4, EOS_ID],
+        token_scores=[0.99, 0.35, 0.99],
+        decode_fn=decode_ids,
+        special_token_ids={BOS_ID, PAD_ID, EOS_ID},
+        eos_token_ids={EOS_ID},
+        low_char_threshold=0.75,
+        digit_threshold=0.85,
+    )
+
+    assert decoded == "1234"
+    assert seq_conf == 0.67  # Mean of [0.99, 0.35]; EOS score (0.99) excluded
+    assert [(c.char, c.confidence, c.is_low_confidence) for c in chars] == [
+        ("1", 0.99, False),
+        ("2", 0.99, False),
+        ("3", 0.99, False),
+        ("4", 0.35, True),
+    ]
+    assert chars[2].char == "3" and chars[2].is_low_confidence is False
+    assert chars[3].char == "4" and chars[3].confidence == 0.35 and chars[3].is_low_confidence is True
+
+    # 2. End-to-end TrOCREngine.recognize_crop with simulated HF generate() outputs
+    def _logits_for_prob(vocab_size: int, target_id: int, target_prob: float) -> np.ndarray:
+        """Construct logits whose softmax gives exact ``target_prob`` on ``target_id``."""
+        other_prob = (1.0 - target_prob) / (vocab_size - 1)
+        probs = np.full((1, vocab_size), other_prob, dtype=np.float64)
+        probs[0, target_id] = target_prob
+        return np.log(probs)
+
+    class _FakePixelInputs:
+        def __init__(self):
+            self.pixel_values = self
+
+        def to(self, device):
+            return self
+
+    class _FakeTokenizer:
+        bos_token_id = BOS_ID
+        pad_token_id = PAD_ID
+        eos_token_id = EOS_ID
+        all_special_ids = [BOS_ID, PAD_ID, EOS_ID]
+
+        def decode(self, ids, skip_special_tokens=True):
+            return decode_ids(list(ids))
+
+    class _FakeProcessor:
+        tokenizer = _FakeTokenizer()
+
+        def __call__(self, images=None, return_tensors="pt"):
+            return _FakePixelInputs()
+
+        def batch_decode(self, sequences, skip_special_tokens=True):
+            return [decode_ids(list(seq)) for seq in sequences]
+
+    class _FakeGenerateOutput:
+        def __init__(self):
+            # HF VisionEncoderDecoderModel prepends BOS before generated tokens [123, 4, EOS, PAD]
+            self.sequences = [[BOS_ID, TOK_123, TOK_4, EOS_ID, PAD_ID]]
+            self.scores = (
+                _logits_for_prob(6, TOK_123, 0.99),
+                _logits_for_prob(6, TOK_4, 0.35),
+                _logits_for_prob(6, EOS_ID, 0.99),
+                _logits_for_prob(6, PAD_ID, 0.99),
+            )
+
+    class _FakeModel:
+        device = "cpu"
+
+        class config:
+            bos_token_id = BOS_ID
+            pad_token_id = PAD_ID
+            eos_token_id = EOS_ID
+            decoder_start_token_id = BOS_ID
+
+        def generate(self, pixel_values, **kwargs):
+            return _FakeGenerateOutput()
+
+    class _NoGradCtx:
+        def __enter__(self):
+            return None
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    class _FakeTorch:
+        class Tensor:
+            pass
+
+        def no_grad(self):
+            return _NoGradCtx()
+
+    engine = TrOCREngine()
+    engine._processor = _FakeProcessor()
+    engine._model = _FakeModel()
+    engine._torch = _FakeTorch()
+
+    crop_text, crop_conf, crop_chars = engine.recognize_crop(_blank_image_array())
+    assert crop_text == "1234"
+    assert crop_conf == 0.67
+    assert [(c.char, c.confidence, c.is_low_confidence) for c in crop_chars] == [
+        ("1", 0.99, False),
+        ("2", 0.99, False),
+        ("3", 0.99, False),
+        ("4", 0.35, True),
+    ]
+
+    # Routing this crop must flag needs_review=True
+    router = DualEngineRouter(
+        paddle=_StubPaddleEngine(crop_result=("1234", 0.80)),
+        trocr=engine,
+        confidence_threshold=0.85,
+    )
+    routed = router.route_crop(_blank_image_array(), field_name="meter_reading")
+    assert routed.needs_review is True
+    assert routed.char_confidences[2].char == "3"
+    assert routed.char_confidences[2].is_low_confidence is False
+    assert routed.char_confidences[3].char == "4"
+    assert routed.char_confidences[3].confidence == 0.35
+    assert routed.char_confidences[3].is_low_confidence is True
+
+
+def test_router_normalized_agreement_preserves_char_positions_in_both_paths():
+    """Regression: Paddle '12 34' vs TrOCR '1234' with '4' at 0.35 aligns positions in route_document & route_crop."""
+    _, trocr_chars = build_trocr_char_confidences(
+        decoded_text="1234",
+        token_confidences=[0.99, 0.35],
+        low_char_threshold=0.75,
+        digit_threshold=0.85,
+        token_spans=[("123", 0.99), ("4", 0.35)],
+    )
+    bbox = BoundingBox(x_min=10, y_min=10, x_max=150, y_max=40)
+
+    # Paddle confidence 0.80 (<0.85 triggers TrOCR, >=0.75 so is_handwritten=False)
+    # TrOCR confidence 0.84 -> boosted ensemble confidence = 0.89 (>=0.85 so is_low_confidence=False)
+    # Thus needs_review MUST be driven by the aligned low-confidence digit '4' at index 4.
+    router = DualEngineRouter(
+        paddle=_StubPaddleEngine(
+            tokens=[OCRToken(text="12 34", confidence=0.80, bounding_box=bbox)],
+            crop_result=("12 34", 0.80),
+        ),
+        trocr=_StubTrOCREngine(result=("1234", 0.84, trocr_chars)),
+        confidence_threshold=0.85,
+    )
+
+    # Path 1: route_document normalized agreement
+    doc_fields = router.route_document(_blank_image_array())
+    assert len(doc_fields) == 1
+    doc_field = doc_fields[0]
+    assert doc_field.engine == "ensemble"
+    assert doc_field.raw_text == "12 34"
+    assert doc_field.is_low_confidence is False
+    assert doc_field.is_handwritten is False
+    assert doc_field.needs_review is True
+    assert len(doc_field.char_confidences) == len("12 34")
+    assert [c.char for c in doc_field.char_confidences] == ["1", "2", " ", "3", "4"]
+    assert doc_field.char_confidences[3].char == "3"
+    assert doc_field.char_confidences[3].confidence == 0.99
+    assert doc_field.char_confidences[3].is_low_confidence is False
+    assert doc_field.char_confidences[4].char == "4"
+    assert doc_field.char_confidences[4].confidence == 0.35
+    assert doc_field.char_confidences[4].is_low_confidence is True
+    assert [c.char for c in doc_field.char_confidences if c.is_low_confidence] == ["4"]
+
+    # Path 2: route_crop normalized agreement
+    crop_field = router.route_crop(_blank_image_array(), field_name="units_kwh")
+    assert crop_field.engine == "ensemble"
+    assert crop_field.raw_text == "12 34"
+    assert crop_field.is_low_confidence is False
+    assert crop_field.is_handwritten is False
+    assert crop_field.needs_review is True
+    assert len(crop_field.char_confidences) == len("12 34")
+    assert [c.char for c in crop_field.char_confidences] == ["1", "2", " ", "3", "4"]
+    assert crop_field.char_confidences[3].char == "3"
+    assert crop_field.char_confidences[3].confidence == 0.99
+    assert crop_field.char_confidences[3].is_low_confidence is False
+    assert crop_field.char_confidences[4].char == "4"
+    assert crop_field.char_confidences[4].confidence == 0.35
+    assert crop_field.char_confidences[4].is_low_confidence is True
+    assert [c.char for c in crop_field.char_confidences if c.is_low_confidence] == ["4"]
+
+
+def test_router_normalized_agreement_forces_review_when_char_alignment_ambiguous():
+    """If TrOCR char_confidences cannot be aligned 1-to-1 with displayed text, force needs_review=True."""
+    bbox = BoundingBox(x_min=10, y_min=10, x_max=150, y_max=40)
+    mismatched_chars = [
+        CharacterConfidence(char="1", confidence=0.98, is_low_confidence=False),
+        CharacterConfidence(char="2", confidence=0.98, is_low_confidence=False),
+    ]
+
+    aligned, ambiguous = align_char_confidences_to_text(
+        displayed_text="12 34",
+        source_char_confidences=mismatched_chars,
+        fallback_confidence=0.89,
+        threshold=0.85,
+    )
+    assert ambiguous is True
+    assert [c.char for c in aligned] == ["1", "2", " ", "3", "4"]
+
+    router = DualEngineRouter(
+        paddle=_StubPaddleEngine(
+            tokens=[OCRToken(text="12 34", confidence=0.80, bounding_box=bbox)],
+            crop_result=("12 34", 0.80),
+        ),
+        trocr=_StubTrOCREngine(result=("1234", 0.84, mismatched_chars)),
+        confidence_threshold=0.85,
+    )
+
+    doc_field = router.route_document(_blank_image_array())[0]
+    assert doc_field.engine == "ensemble"
+    assert len(doc_field.char_confidences) == len("12 34")
+    assert doc_field.needs_review is True
+
+    crop_field = router.route_crop(_blank_image_array(), field_name="units_kwh")
+    assert crop_field.engine == "ensemble"
+    assert len(crop_field.char_confidences) == len("12 34")
+    assert crop_field.needs_review is True
 
 
 def test_dual_router_routes_handwritten_annotations_to_trocr_and_ensemble():

@@ -10,7 +10,7 @@ Routes detected text regions:
 """
 
 from importlib.util import find_spec
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 
 try:
@@ -103,6 +103,101 @@ def build_char_confidences_from_token(
 
 def _normalize_compare_text(text: str) -> str:
     return "".join(text.strip().lower().split())
+
+
+def align_char_confidences_to_text(
+    displayed_text: str,
+    source_char_confidences: Sequence[CharacterConfidence],
+    fallback_confidence: float,
+    threshold: float,
+) -> Tuple[List[CharacterConfidence], bool]:
+    """Align per-character confidences to ``displayed_text`` preserving character positions.
+
+    Returns ``(aligned_char_confidences, alignment_ambiguous)``.
+    - If ``source_char_confidences`` is empty, builds token-level confidences for
+      ``displayed_text`` with ``alignment_ambiguous = False``.
+    - If ``source_char_confidences`` matches ``displayed_text`` 1-to-1, preserves
+      every character's confidence and review flag.
+    - If the texts agreed under whitespace/case normalization (e.g., Paddle ``'12 34'``
+      vs TrOCR ``'1234'``), maps each non-whitespace confidence strictly to its exact
+      non-whitespace position in ``displayed_text`` and inserts explicit entries at
+      whitespace positions so indices match ``displayed_text[i]``.
+    - If alignment is ambiguous or mismatched, never attaches an unaligned list;
+      falls back to conservative token-level confidences (using the minimum score)
+      and sets ``alignment_ambiguous = True`` so callers force ``needs_review = True``.
+    """
+    if not displayed_text:
+        return [], bool(source_char_confidences)
+
+    if not source_char_confidences:
+        return (
+            build_char_confidences_from_token(
+                displayed_text, fallback_confidence, threshold
+            ),
+            False,
+        )
+
+    low_char_threshold = settings.LOW_CONFIDENCE_CHAR_THRESHOLD
+
+    def _make_aligned(char: str, src: CharacterConfidence) -> CharacterConfidence:
+        score = float(src.confidence)
+        is_low = (
+            bool(src.is_low_confidence)
+            or (score < low_char_threshold)
+            or (char.isdigit() and score < threshold)
+        )
+        return CharacterConfidence(
+            char=char,
+            confidence=round(score, 4),
+            is_low_confidence=is_low,
+        )
+
+    # 1. Exact character-by-character match
+    if len(source_char_confidences) == len(displayed_text) and all(
+        src.char == ch for src, ch in zip(source_char_confidences, displayed_text)
+    ):
+        return (
+            [
+                _make_aligned(ch, src)
+                for ch, src in zip(displayed_text, source_char_confidences)
+            ],
+            False,
+        )
+
+    # 2. Normalized agreement (ignoring whitespace and case) -> exact position mapping
+    source_non_ws = [cc for cc in source_char_confidences if not cc.char.isspace()]
+    displayed_non_ws = [ch for ch in displayed_text if not ch.isspace()]
+
+    if len(source_non_ws) == len(displayed_non_ws) and all(
+        src.char.lower() == disp.lower()
+        for src, disp in zip(source_non_ws, displayed_non_ws)
+    ):
+        aligned: List[CharacterConfidence] = []
+        src_idx = 0
+        ws_conf = round(float(fallback_confidence), 4)
+        ws_low = float(fallback_confidence) < low_char_threshold
+        for ch in displayed_text:
+            if ch.isspace():
+                aligned.append(
+                    CharacterConfidence(
+                        char=ch,
+                        confidence=ws_conf,
+                        is_low_confidence=ws_low,
+                    )
+                )
+            else:
+                aligned.append(_make_aligned(ch, source_non_ws[src_idx]))
+                src_idx += 1
+        return aligned, False
+
+    # 3. Ambiguous/mismatched alignment -> conservative fallback + force needs_review
+    conservative_conf = min(
+        [float(fallback_confidence), *(float(c.confidence) for c in source_char_confidences)]
+    )
+    return (
+        build_char_confidences_from_token(displayed_text, conservative_conf, threshold),
+        True,
+    )
 
 
 class DualEngineRouter:
@@ -202,6 +297,7 @@ class DualEngineRouter:
             needs_trocr_refinement = is_suspected_handwriting(
                 token, self.confidence_threshold
             )
+            alignment_ambiguous = False
 
             if needs_trocr_refinement and token.bounding_box is not None:
                 crop = crop_bounding_box(image, token.bounding_box)
@@ -224,8 +320,11 @@ class DualEngineRouter:
                     chosen_conf = min(1.0, max(token.confidence, trocr_conf) + 0.05)
                     chosen_engine = "ensemble"
                     is_handwritten = token.confidence < 0.75
-                    char_confs = trocr_chars or build_char_confidences_from_token(
-                        chosen_text, chosen_conf, self.confidence_threshold
+                    char_confs, alignment_ambiguous = align_char_confidences_to_text(
+                        displayed_text=chosen_text,
+                        source_char_confidences=trocr_chars,
+                        fallback_confidence=chosen_conf,
+                        threshold=self.confidence_threshold,
                     )
                 elif trocr_text and (
                     trocr_conf > token.confidence or token.confidence < 0.60
@@ -257,7 +356,9 @@ class DualEngineRouter:
 
             has_uncertain_char = any(cc.is_low_confidence for cc in char_confs)
             is_low = chosen_conf < self.confidence_threshold
-            needs_review = is_low or is_handwritten or has_uncertain_char
+            needs_review = (
+                is_low or is_handwritten or has_uncertain_char or alignment_ambiguous
+            )
 
             field = ExtractedField(
                 field_name=field_name,
@@ -366,17 +467,21 @@ class DualEngineRouter:
 
             if t_text and p_text and _normalize_compare_text(t_text) == _normalize_compare_text(p_text):
                 boosted = min(1.0, max(p_conf, t_conf) + 0.05)
-                char_confs = t_chars or build_char_confidences_from_token(
-                    p_text, boosted, self.confidence_threshold
+                char_confs, alignment_ambiguous = align_char_confidences_to_text(
+                    displayed_text=p_text,
+                    source_char_confidences=t_chars,
+                    fallback_confidence=boosted,
+                    threshold=self.confidence_threshold,
                 )
                 is_low = boosted < self.confidence_threshold
                 is_hw = p_conf < 0.75
+                has_uncertain_char = any(c.is_low_confidence for c in char_confs)
                 return ExtractedField(
                     field_name=field_name,
                     raw_text=p_text,
                     confidence=round(boosted, 4),
                     is_low_confidence=is_low,
-                    needs_review=is_low or is_hw or any(c.is_low_confidence for c in char_confs),
+                    needs_review=is_low or is_hw or has_uncertain_char or alignment_ambiguous,
                     is_handwritten=is_hw,
                     engine="ensemble",
                     char_confidences=char_confs,

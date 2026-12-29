@@ -13,3 +13,7 @@ Run `python -m uvicorn inventory_api:from_environment --factory --host 127.0.0.1
 ## Regression test
 
 Set ARROW_TEST_DSN to a separate **disposable** migrated database with insert/approval privileges. Run `python -m pytest -q test_inventory_api.py`. This commits synthetic fixtures so other connections can see them. Destroy the test database afterwards. The test compares API data and parsed PDF/CSV before and after correction. It does not validate deployed RLS or the OCR photo-matching algorithm.
+
+## Local property isolation test
+
+Only on a **fresh disposable PostgreSQL cluster** with migrations 001–009, set `ARROW_TEST_DSN` to an administrative connection and `ARROW_TEST_ROLES=1`. Run `python -m pytest -q test_inventory_api.py test_inventory_roles.py`. Destroy the cluster afterwards. The test creates two logins, enables RLS and installs fixture policies. It checks direct result access, cross-property inventory queries and each owner's dashboard, CSV and PDF. It tests the inventory query path under restricted roles, not Supabase Auth or deployed policies.

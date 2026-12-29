@@ -49,6 +49,15 @@ export function isLpgTtvcLedgerEntry(entry: LedgerEntry): boolean {
   );
 }
 
+/** True for Confirmed Ledger entries managed by Scope 3's explicit ack-based sync engine. */
+export function isScope3LedgerEntry(entry: LedgerEntry): boolean {
+  return (
+    entry.id.startsWith('scope3-') ||
+    Boolean(entry.details && typeof entry.details.scope3_category === 'string') ||
+    entry.details?.managed_sync === 'scope3'
+  );
+}
+
 /** Read all confirmed ledger entries from localStorage (newest first). */
 export function getLedgerEntries(): LedgerEntry[] {
   try {
@@ -133,15 +142,19 @@ export function clearLedgerEntries(): void {
 }
 
 /**
- * Mark non-LPG/TTVC offline-queued manual entries as synced when connectivity returns.
- * LPG and TTVC entries are strictly excluded here and may ONLY transition to `synced`
- * via server-acknowledged replay (`markLpgLedgerEntrySynced` / `importTtvcRows`).
+ * Mark non-Scope-3 and non-LPG/TTVC offline-queued manual entries as synced when connectivity returns.
+ * Scope 3, LPG, and TTVC entries are strictly excluded here and may ONLY transition to `synced`
+ * via server-acknowledged replay (`markScope3LedgerEntrySynced`, `markLpgLedgerEntrySynced`, or `importTtvcRows`).
  */
 export function syncOfflineManualEntries(): number {
   const existing = getLedgerEntries();
   let syncedCount = 0;
   const updated = existing.map((item) => {
-    if (item.syncStatus === 'queued_offline' && !isLpgTtvcLedgerEntry(item)) {
+    if (
+      item.syncStatus === 'queued_offline' &&
+      !isScope3LedgerEntry(item) &&
+      !isLpgTtvcLedgerEntry(item)
+    ) {
       syncedCount += 1;
       return { ...item, syncStatus: 'synced' as const };
     }
@@ -198,6 +211,63 @@ export function markLpgLedgerEntrySynced(params: {
         ...item.details,
         managed_sync: 'lpg',
         lpg_client_id: clientEntryId,
+        server_entry_id: serverEntryId ?? item.details?.server_entry_id,
+      },
+    };
+  });
+
+  if (mutated) {
+    saveLedgerEntries(updated, Boolean(throwOnStorageError));
+  }
+
+  return mutated;
+}
+
+/**
+ * Transition a correlated Scope 3 ledger row from `queued_offline` to `synced`
+ * ONLY after a verified 2xx backend acknowledgement. Idempotent and never creates duplicates.
+ */
+export function markScope3LedgerEntrySynced(params: {
+  clientEntryId: string;
+  serverEntryId?: string;
+  syncedAt?: string;
+  evidenceHash?: string;
+  throwOnStorageError?: boolean;
+}): boolean {
+  const { clientEntryId, serverEntryId, syncedAt, evidenceHash, throwOnStorageError } = params;
+  const existing = getLedgerEntries();
+  let matched = false;
+  let mutated = false;
+
+  const updated = existing.map((item) => {
+    if (matched) return item;
+
+    const isMatch =
+      item.id === `scope3-${clientEntryId}` ||
+      item.details?.scope3_client_id === clientEntryId ||
+      (serverEntryId != null &&
+        (item.id === `scope3-${serverEntryId}` || item.details?.server_entry_id === serverEntryId));
+
+    if (!isMatch) return item;
+    matched = true;
+
+    if (
+      item.syncStatus === 'synced' &&
+      (!serverEntryId || item.details?.server_entry_id === serverEntryId)
+    ) {
+      return item;
+    }
+
+    mutated = true;
+    return {
+      ...item,
+      syncStatus: 'synced' as const,
+      timestamp: syncedAt || item.timestamp,
+      evidenceHash: evidenceHash || item.evidenceHash,
+      details: {
+        ...item.details,
+        managed_sync: 'scope3',
+        scope3_client_id: clientEntryId,
         server_entry_id: serverEntryId ?? item.details?.server_entry_id,
       },
     };

@@ -26,6 +26,7 @@ import {
   subscribeToLedger,
   syncOfflineManualEntries,
 } from './services/ledgerStore';
+import { syncPendingScope3Entries } from './services/scope3Service';
 import {
   syncPendingLpgEntries,
   syncPendingTtvcImports,
@@ -115,6 +116,7 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
   useEffect(() => {
     if (isOnline) {
       syncOfflineManualEntries();
+      void syncPendingScope3Entries({ isOnline: true });
       void syncPendingLpgEntries({ isOnline: true });
       void syncPendingTtvcImports({ isOnline: true });
       const pending = queue.filter((b) => b.status === 'pending' || b.status === 'failed');
@@ -135,6 +137,7 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
         }
       });
       syncOfflineManualEntries();
+      await syncPendingScope3Entries({ isOnline: true });
       await syncPendingLpgEntries({ isOnline: true });
       await syncPendingTtvcImports({ isOnline: true });
     } catch {}

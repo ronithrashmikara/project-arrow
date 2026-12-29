@@ -468,7 +468,7 @@
         "tags": [
           "Scope 3"
         ],
-        "summary": "List Scope 3 activity entries",
+        "summary": "List Scope 3 activity entries (scoped to authenticated properties)",
         "operationId": "list_scope3_entries_api_v1_scope3_entries_get",
         "parameters": [
           {
@@ -502,10 +502,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by property ID.",
+              "description": "Optional property ID filter (must be within authenticated memberships).",
               "title": "Property Id"
             },
-            "description": "Filter by property ID."
+            "description": "Optional property ID filter (must be within authenticated memberships)."
           },
           {
             "name": "period",
@@ -557,8 +557,28 @@
         "tags": [
           "Scope 3"
         ],
-        "summary": "Record a Scope 3 activity entry",
+        "summary": "Record a Scope 3 activity entry (scoped to authenticated properties)",
         "operationId": "create_scope3_entry_api_v1_scope3_entries_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional idempotency key matching payload.operation_id for safe retries.",
+              "title": "Idempotency-Key"
+            },
+            "description": "Optional idempotency key matching payload.operation_id for safe retries."
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2068,10 +2088,32 @@
       "Scope3EntryCreate": {
         "properties": {
           "property_id": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Property Id"
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id",
+            "description": "Target property ID (validated against authenticated membership; derived automatically for single-property users when omitted)."
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id",
+            "description": "Optional client-generated idempotency key unique per (property_id, operation_id)."
           },
           "submission_id": {
             "anyOf": [
@@ -2285,7 +2327,6 @@
         },
         "type": "object",
         "required": [
-          "property_id",
           "category",
           "period"
         ],
@@ -2301,6 +2342,17 @@
           "property_id": {
             "type": "string",
             "title": "Property Id"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
           },
           "submission_id": {
             "anyOf": [

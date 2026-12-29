@@ -89,6 +89,7 @@ export interface Scope3EntryCreateInput {
   passenger_count?: number | null;
 
   // Shared metadata
+  operation_id?: string | null;
   notes?: string | null;
   recorded_by?: string | null;
   evidence?: Scope3EvidenceAttachment | null;
@@ -96,6 +97,7 @@ export interface Scope3EntryCreateInput {
 
 export interface Scope3Entry {
   id: string;
+  operation_id?: string | null;
   property_id: string;
   submission_id?: string | null;
   category: Scope3Category;
@@ -220,6 +222,41 @@ export function getDisposalRouteLabel(route?: WasteDisposalRoute | null): string
 export function getTransportTypeLabel(type?: TransportType | null): string {
   if (!type) return 'Guest Transport';
   return TRANSPORT_TYPE_OPTIONS.find((opt) => opt.value === type)?.label || type;
+}
+
+export interface Scope3FoodLineSuggestion {
+  food_category_id: number;
+  matched_label: string;
+  quantity_kg: number | null;
+  cost_lkr: number | null;
+  confidence: number;
+  needs_review: boolean;
+  source_line: string;
+}
+
+export interface Scope3ReceiptOcrSuggestion {
+  status: 'ready' | 'empty' | 'offline' | 'failed';
+  message: string;
+  supplier: string | null;
+  supplier_needs_review: boolean;
+  total_cost_lkr: number | null;
+  total_cost_needs_review: boolean;
+  billing_month: string | null;
+  food_items: Scope3FoodLineSuggestion[];
+  skipped_non_food_items?: string[];
+  overall_confidence: number;
+  low_confidence_fields: string[];
+  raw_text_preview: string | null;
+}
+
+export interface Scope3BatchSaveResult {
+  savedEntries: Scope3Entry[];
+  failedItems: { index: number; error: string }[];
+  totalQuantity: number;
+  totalCostLkr: number;
+  unit: string;
+  periodMonth: string;
+  summaryMessage: string;
 }
 
 export function getVehicleFuelLabel(fuel?: VehicleFuel | null): string {

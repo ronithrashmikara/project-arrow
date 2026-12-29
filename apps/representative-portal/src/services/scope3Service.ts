@@ -178,10 +178,18 @@ function validateScope3Input(
   }
 }
 
+export function generateScope3OperationId(category: Scope3EntryCreateInput['category']): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `s3op-${category}-${crypto.randomUUID()}`;
+  }
+  return `s3op-${category}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function buildLocalEntry(
   input: Scope3EntryCreateInput,
   foodCategories: FoodCategoryItem[],
   isOnline: boolean,
+  operationId: string,
 ): Scope3Entry {
   const now = new Date().toISOString();
   const id = `s3-${input.category}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -198,6 +206,7 @@ function buildLocalEntry(
 
     return {
       id,
+      operation_id: operationId,
       property_id: input.property_id,
       submission_id: input.submission_id ?? null,
       category: 'food',
@@ -228,6 +237,7 @@ function buildLocalEntry(
 
     return {
       id,
+      operation_id: operationId,
       property_id: input.property_id,
       submission_id: input.submission_id ?? null,
       category: 'waste',
@@ -253,6 +263,7 @@ function buildLocalEntry(
 
     return {
       id,
+      operation_id: operationId,
       property_id: input.property_id,
       submission_id: input.submission_id ?? null,
       category: 'laundry',
@@ -277,6 +288,7 @@ function buildLocalEntry(
 
   return {
     id,
+    operation_id: operationId,
     property_id: input.property_id,
     submission_id: input.submission_id ?? null,
     category: 'transport',
@@ -359,18 +371,32 @@ export async function createScope3Entry(params: {
 
   validateScope3Input(input, foodCategories);
 
+  const operationId =
+    input.operation_id?.trim() || generateScope3OperationId(input.category);
+  const payloadWithOperationId: Scope3EntryCreateInput = {
+    ...input,
+    operation_id: operationId,
+  };
+
   let savedEntry: Scope3Entry | null = null;
 
   if (isOnline) {
     try {
       const res = await fetchWithTimeout(`${API_BASE_URL}/scope3/entries`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': operationId,
+        },
+        body: JSON.stringify(payloadWithOperationId),
       });
       if (res.ok) {
         const remote: Scope3Entry = await res.json();
-        savedEntry = { ...remote, sync_status: 'synced' };
+        savedEntry = {
+          ...remote,
+          operation_id: remote.operation_id ?? operationId,
+          sync_status: 'synced',
+        };
       } else if (res.status === 422) {
         const errBody = await res.json().catch(() => null);
         const detail =
@@ -394,7 +420,12 @@ export async function createScope3Entry(params: {
   }
 
   if (!savedEntry) {
-    savedEntry = buildLocalEntry(input, foodCategories, isOnline);
+    savedEntry = buildLocalEntry(
+      payloadWithOperationId,
+      foodCategories,
+      isOnline,
+      operationId,
+    );
   }
 
   const existing = loadLocalEntries();

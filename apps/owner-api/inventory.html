@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Owner inventory | Arrow</title>
+<style>
+body{background:#f4f7f6;color:#183731;font:16px system-ui;margin:4vh auto;max-width:760px;padding:1rem}
+form,header{display:flex;gap:.8rem;align-items:end;flex-wrap:wrap}header{justify-content:space-between}input,button{display:block;padding:.65rem;border:1px solid #96b3ae;border-radius:6px;font:inherit}button{background:#135649;color:white;cursor:pointer}table{width:100%;border-collapse:collapse;background:white;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:.6rem;border-bottom:1px solid #dde7e4}td:first-child,th:first-child{text-align:left}small{color:#387564;font-weight:bold;letter-spacing:.1em}
+</style><main><small>PROJECT ARROW / OWNER</small><h1>Verified inventory</h1>
+<form><label>Year<input type="number" min="2000" max="2099" value="2026" required></label><label>Property token<input type="password" autocomplete="off" required></label><button>Load inventory</button></form>
+<p role="status"></p><section hidden><header><h2></h2><div><button data-format="pdf">Download PDF</button></div><button data-format="csv">Download CSV</button></header>
+<p id="coverage"></p><table><thead><tr><th>Month</th><th>Revision</th><th>Guest nights</th><th>kg CO₂e</th></tr></thead><tbody></tbody></table></section></main>
+<script>
+const $ = selector => document.querySelector(selector);
+const [year, token] = document.querySelectorAll('input');
+let snapshot;
+async function get(route, query) {
+  const response = await fetch('/owner/' + route + '?' + new URLSearchParams(query), {
+    headers: {Authorization: 'Bearer ' + token.value}
+  });
+  if (!response.ok) throw Error(response.status === 409 ? 'Revision changed. Reload inventory.' : 'Unable to load inventory. Check the property token and connection.');
+  return response;
+}
+$('form').oninput = () => $('section').hidden = true;
+$('form').onsubmit = async event => {
+  event.preventDefault(); $('section').hidden = true; $('p').textContent = 'Loading…';
+  for (const field of event.target.elements) field.disabled = true;
+  try {
+    const data = await (await get('overview', {year: year.value})).json();
+    snapshot = {year: data.year, revision: data.revision};
+    $('h2').textContent = data.reported_months ? data.totals.total_kg.toFixed(2) + ' kg CO₂e' : 'No verified data';
+    $('#coverage').textContent = data.year + ' · ' + data.reported_months + '/12 months reported. Missing months excluded.';
+    $('tbody').replaceChildren();
+    for (const m of data.months) {
+      const row = $('tbody').insertRow();
+      for (const value of [m.period, m.revision_number, m.guest_nights, m.total_kg?.toFixed(2)]) row.insertCell().textContent = value ?? 'Missing';
+    }
+    $('section').hidden = false; $('p').textContent = '';
+  } catch (e) { $('p').textContent = e.message; }
+  finally { for (const field of event.target.elements) field.disabled = false; }
+};
+for (const button of document.querySelectorAll('[data-format]')) button.onclick = async () => {
+  const format = button.dataset.format;
+  try {
+    const response = await get('report.' + format, snapshot);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await response.blob());
+    a.download = 'inventory-' + snapshot.year + '.' + format; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  } catch (e) { $('p').textContent = e.message; }
+};
+</script></html>

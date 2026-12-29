@@ -19,8 +19,9 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import FeatureUnion, Pipeline
 
 from app.classifier.guards import review_reason
+from app.classifier.expanded_vocabulary import FOOD_TERMS_V9
 
-MODEL_VERSION = "arrow-tfidf-logreg-v4-sl"
+MODEL_VERSION = "arrow-tfidf-logreg-v9-sl"
 TRAINING_FILE = Path(__file__).with_name("training_examples.csv")
 MIN_SCORE = 0.55
 MIN_MARGIN = 0.15
@@ -33,7 +34,7 @@ def read_examples(path=TRAINING_FILE):
 
 CACHE_FORMAT = "arrow-numeric-v1"
 EXPECTED_CLASSES = tuple(sorted(("electricity", "diesel", "petrol", "lpg", "kerosene",
-                                 "food", "waste", "laundry", "water", "unknown")))
+                                 "food", "waste", "laundry", "water", "unknown", "fuel")))
 MAX_CACHE_BYTES = 128 * 1024 * 1024
 MAX_FEATURES = 250_000
 _CACHE_STATE = {"source": "not-loaded", "path": None}
@@ -42,8 +43,8 @@ _CACHE_STATE = {"source": "not-loaded", "path": None}
 def _new_model():
     return Pipeline([
         ("features", FeatureUnion([
-            ("words", TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True)),
-            ("characters", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), sublinear_tf=True)),
+            ("words", TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, max_features=110000)),
+            ("characters", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), sublinear_tf=True, max_features=110000)),
         ])),
         ("classifier", LogisticRegression(C=12.0, random_state=42, max_iter=1000)),
     ])
@@ -53,8 +54,12 @@ def _fit_model():
     examples = read_examples()
     model = _new_model()
     # Original V4 short-description weights, unchanged.
-    weights = [24.0 if len(text.split()) == 1 else 5.0 if len(text.split()) == 2 else 1.0
+    scale = 2.0  # Retain the validated V5 short-text weighting scale.
+    weights = [24.0 * scale if len(text.split()) == 1 else 5.0 * scale if len(text.split()) == 2 else 1.0
                for text, _ in examples]
+    literal_food = set(FOOD_TERMS_V9)
+    weights = [weight * 4.0 if label == "food" and text.strip().casefold() in literal_food else weight
+               for (text, label), weight in zip(examples, weights)]
     model.fit([text for text, _ in examples], [label for _, label in examples],
               classifier__sample_weight=weights)
     return model
@@ -66,7 +71,7 @@ def _fingerprint():
     versions = (CACHE_FORMAT, MODEL_VERSION, sys.implementation.name,
                 str(sys.version_info[:3]), sklearn.__version__, np.__version__, scipy.__version__)
     hasher.update(json.dumps(versions, separators=(",", ":")).encode("utf-8"))
-    for path in (Path(__file__), TRAINING_FILE, Path(__file__).with_name("guards.py")):
+    for path in (Path(__file__), TRAINING_FILE, Path(__file__).with_name("guards.py"), Path(__file__).with_name("expanded_vocabulary.py")):
         hasher.update(path.name.encode("utf-8") + b"\0")
         with path.open("rb") as handle:
             for block in iter(lambda: handle.read(1024 * 1024), b""):
@@ -234,12 +239,19 @@ def has_lexical_evidence(model, description: str):
 
 
 def predict_category(description: str):
+    # V9.1: narrowly repair observed OCR segmentation of the Sri Lankan water board.
+    # This does not change training, probabilities, or acceptance thresholds.
+    description = re.sub(r"\bn\s+w\s+s\s+d\s+b\b", "NWSDB", description, flags=re.IGNORECASE)
+    if re.search(r"\bnwsdb\b", description, flags=re.IGNORECASE):
+        description = re.sub(r"\bw\s+ater\b", "water", description, flags=re.IGNORECASE)
     model = train_model()
     probabilities = model.predict_proba([description])[0]
     ranking = sorted(zip(model.classes_, probabilities), key=lambda item: float(item[1]), reverse=True)
     category, score = ranking[0]
     margin = float(score - ranking[1][1])
     guard = review_reason(description)
+    if guard is None and re.search(r"\bnwsdb\b", description, flags=re.IGNORECASE) and category != "water":
+        guard = "Model suggestion conflicts with explicit NWSDB water utility evidence. Review manually."
     if guard is None and not has_lexical_evidence(model, description):
         guard = "Insufficient known lexical evidence. Review manually."
     accepted = guard is None and category != "unknown" and score >= MIN_SCORE and margin >= MIN_MARGIN

@@ -1,0 +1,95 @@
+﻿import { useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
+import { DataTable, Panel, RecordDetails, Status } from './AdminUi'
+import { categories, shortlist, preview, biomassPreview } from '../lib/factorPreview'
+
+const today = () => { const d=new Date(); return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-') }
+function download(data) {
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
+  const link=document.createElement('a')
+  link.href=url;link.download='arrow-DEMO-preview.json';link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+function Result({result,biomass=false}){
+  return <div className="calculation-result">
+    <Status warning>DEMO ONLY Â· {result.status}</Status>
+    {biomass?<RecordDetails fields={[
+      ['Energy',result.energy_MJ+' MJ'],
+      ['Scope 1 Â· CHâ‚„ + Nâ‚‚O',result.scope1_kgCO2e+' kg COâ‚‚e'],
+      ['Separate biogenic memo (not Scope 1)',result.biogenic_kgCO2+' kg COâ‚‚'],
+      ['Source',result.source],
+    ]}/>:<><p className="result"><strong>{result.result} {result.result_unit}</strong></p>
+      <RecordDetails fields={[['Factor',result.factor_code+' v'+result.version],['Source',result.source_name],['Reference',result.source_reference],['Reporting date',result.reporting_date]]}/></>}
+    <ul>{result.warnings.map(w=><li key={w}>{w}</li>)}</ul>
+    <button type="button" onClick={()=>download(result)}>Download demo JSON</button>
+  </div>
+}
+function Biomass(){
+  const [v,setV]=useState({fuel:'',quantity:'',unit:'MJ',ncv:'',ncvSource:'',day:today(),confirmed:false})
+  const [result,setResult]=useState(null),[error,setError]=useState('')
+  function update(e){const {name,value,checked,type}=e.target;setV(old=>({...old,[name]:type==='checkbox'?checked:value,confirmed:name==='confirmed'?checked:false}));setResult(null);setError('')}
+  function run(e){e.preventDefault();setResult(null);setError('');try{setResult(biomassPreview({...v,confirmed:true}))}catch(err){setError(err.message)}}
+  return <Panel title="Biomass combustion preview">
+    <p>Separate biogenic COâ‚‚ memo. Use a documented fuel class; no automatic conversion from kg without a fuel-specific NCV.</p>
+    <form onSubmit={run}>
+      <div className="form-grid">
+        <label>Fuel class<select name="fuel" value={v.fuel} onChange={update} required><option value="">Choose fuel</option><option value="charcoal">Charcoal</option><option value="wood">Wood / firewood / eligible wood waste</option><option value="other">Other primary solid biomass</option></select></label>
+        <label>Activity value<input name="quantity" inputMode="decimal" value={v.quantity} onChange={update} required /></label>
+        <label>Activity unit<select name="unit" value={v.unit} onChange={update}><option>MJ</option><option>kg</option></select></label>
+        <label>Reporting date<input type="date" name="day" value={v.day} onChange={update} required /></label>
+        {v.unit==='kg'&&<><label>Net calorific value (MJ/kg)<input name="ncv" value={v.ncv} onChange={update} required /></label><label>NCV source<input name="ncvSource" value={v.ncvSource} maxLength={300} onChange={update} required /></label></>}
+      </div>
+      <button className="primary" >Calculate biomass preview</button>
+    </form>
+    {error&&<p role="alert" className="error">{error}</p>}{result&&<Result result={result} biomass/>}
+    <p><a href="https://www.ipcc-nggip.iges.or.jp/public/2006gl/pdf/2_Volume2/V2_2_Ch2_Stationary_Combustion.pdf" target="_blank" rel="noreferrer">IPCC combustion factors</a> Â· <a href="https://www.ipcc.ch/report/ar6/wg3/downloads/report/IPCC_AR6_WGIII_Annex-II.pdf" target="_blank" rel="noreferrer">GWP100</a> Â· <a href="https://ghgprotocol.org/calculation-tools-faq" target="_blank" rel="noreferrer">GHG Protocol reporting</a></p>
+  </Panel>
+}
+export default function FactorPreview({ factors }){
+  const location=useLocation()
+  const seed=location.state?.preview || {}
+  const [filters,setFilters]=useState({query:seed.description||'',category:seed.category||'',unit:seed.activity_unit||'',day:seed.reporting_date||today(),status:'DRAFT'})
+  const [quantity,setQuantity]=useState(seed.activity_value||'')
+  const [selectedId,setSelectedId]=useState('')
+  const [page,setPage]=useState(1)
+  const [confirmed,setConfirmed]=useState(false),[result,setResult]=useState(null),[error,setError]=useState('')
+  const matches=useMemo(()=>shortlist(factors,filters),[factors,filters])
+  const pages=Math.max(1,Math.ceil(matches.length/40)),currentPage=Math.min(page,pages)
+  const selected=matches.find(row=>String(row.id)===selectedId)
+  function clear(){setConfirmed(false);setResult(null);setError('')}
+  function change(e){const {name,value}=e.target;setFilters(old=>({...old,[name]:value}));setPage(1);setSelectedId('');clear()}
+  function run(e){e.preventDefault();setResult(null);setError('');try{setResult(preview(selected,quantity,selected?.activity_unit,filters.day,true))}catch(err){setError(err.message)}}
+  return <>
+    <Panel title="Find a factor for development preview">
+      <Status warning>Not for official reporting</Status>
+      <p>Search the accessible factor library. Candidate matches are not approvals; select the correct product, method, unit and source manually.</p>
+      <div className="form-grid">
+        <label>Item or exact factor code<input name="query" value={filters.query} onChange={change} maxLength={500} placeholder="coconut, waste aluminum, diesel" /></label>
+        <label>Category<select name="category" value={filters.category} onChange={change}><option value="">All categories</option>{categories.map(c=><option key={c}>{c}</option>)}</select></label>
+        <label>Unit (exact)<input name="unit" value={filters.unit} onChange={change} placeholder="kg, MJ, m3, kWh" /></label>
+        <label>Status<select name="status" value={filters.status} onChange={change}><option>DRAFT</option><option>APPROVED</option><option value="">All eligible</option></select></label>
+        <label>Reporting date<input type="date" name="day" value={filters.day} onChange={change} required /></label>
+      </div>
+      <div className="row-actions"><p>{matches.length} candidates Â· Page {currentPage}/{pages}</p><button disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>Previous</button><button disabled={currentPage>=pages} onClick={()=>setPage(currentPage+1)}>Next</button></div>
+      <DataTable resource={{data:matches.slice((currentPage-1)*40,currentPage*40)}} empty="No compatible preview candidates. Refine the exact factor name, date or unit." columns={[
+        {key:'factor_name',label:'Factor'},
+        {key:'factor_code',label:'Code'},
+        {key:'factor_value',label:'Value',render:r=>r.factor_value+' '+r.factor_unit},
+        {key:'status',label:'Status',render:r=><Status warning={r.status==='DRAFT'}>{r.status}</Status>},
+        {key:'source_name',label:'Source'},
+        {key:'select',label:'Select',render:r=><button onClick={()=>{setSelectedId(String(r.id));clear()}}>{String(r.id)===selectedId?'Selected':'Select factor'}</button>},
+      ]}/>
+    </Panel>
+    <Panel title="Preview calculation">
+      {!selected?<p>Select one factor from the shortlist.</p>:<>
+        <RecordDetails fields={[['Factor',selected.factor_name],['Code',selected.factor_code+' v'+selected.version],['Status',selected.status],['Scope',selected.scope],['Factor',selected.factor_value+' '+selected.factor_unit],['Source',selected.source_name],['Reference',selected.source_reference],['Validity',(selected.valid_from||'unspecified')+' â€“ '+(selected.valid_to||'unspecified')]]}/>
+        <form onSubmit={run}><div className="form-grid"><label>Activity value<input value={quantity} onChange={e=>{setQuantity(e.target.value);clear()}} required inputMode="decimal" /></label><label>Activity unit<input value={selected.activity_unit} readOnly /></label></div>
+          <button className="primary" disabled={!filters.day}>Calculate demo preview</button></form>
+      </>}
+      {error&&<p role="alert" className="error">{error}</p>}{result&&selected&&<Result result={result}/>}
+    </Panel>
+    <Biomass/>
+  </>
+}
+
+

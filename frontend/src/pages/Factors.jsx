@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { ActionLink, DataTable, PageActions, PageHeader, Panel, RecordDetails, ResourceNotice, Status } from '../components/AdminUi'
 import CreateForm from '../components/CreateForm'
 import ReferenceFactors from '../components/ReferenceFactors'
+import FactorPreview from '../components/FactorPreview'
 import { request } from '../lib/api'
 import { useResource } from '../lib/useResource'
 
@@ -74,7 +75,7 @@ function Calculation({ factors }) {
   const [history, setHistory] = useState(readHistory)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
-  const factorCode = inputs.factor_code || codes[0] || ''
+  const factorCode = inputs.factor_code
   const versions = approved.filter((factor) => factor.factor_code === factorCode)
     .sort((left, right) => right.version - left.version)
   const factorVersion = inputs.factor_version
@@ -137,7 +138,8 @@ function Calculation({ factors }) {
               <label>Activity unit<input name="activity_unit" placeholder="kWh" value={inputs.activity_unit} onChange={updateInput} disabled={pending} required /></label>
               <label>Approved factor
                 <select name="factor_code" value={factorCode} onChange={updateInput} disabled={pending}>
-                  {!codeAvailable && <option value={factorCode}>{factorCode} (unavailable)</option>}
+                  <option value="">Select an approved factor</option>
+                  {factorCode && !codeAvailable && <option value={factorCode}>{factorCode} (unavailable)</option>}
                   {codes.map((code) => <option value={code} key={code}>{code}</option>)}
                 </select>
               </label>
@@ -153,7 +155,7 @@ function Calculation({ factors }) {
               </label>
             </div>
             <button className="primary" disabled={pending || !codeAvailable || !versionAvailable}>{pending ? 'Calculating…' : 'Calculate emissions'}</button>
-            {(!codeAvailable || !versionAvailable) && <p className="error">The selected factor version is no longer approved. Choose another version or download the earlier result.</p>}
+            {factorCode && (!codeAvailable || !versionAvailable) && <p className="error">The selected factor version is no longer approved. Choose another version or download the earlier result.</p>}
             {error && <p className="error" role="alert">{error}</p>}
           </form>
         ) : <p className="empty">Approve a factor to test a calculation.</p>}
@@ -289,6 +291,10 @@ export default function Factors() {
     <PageHeader title="Emission calculator" description="Calculate emissions using an approved, date-valid factor.">{back}</PageHeader>
     {factors.loading || factors.error ? <Panel title="Approved factors"><ResourceNotice resource={factors} /></Panel> : <Calculation factors={rows} />}
   </>
+  if (view === 'preview') return <>
+    <PageHeader title="Factor and biomass preview" description="Development calculations using the accessible factor library. No official records are saved.">{back}</PageHeader>
+    {factors.loading || factors.error ? <Panel title="Factor library"><ResourceNotice resource={factors} /></Panel> : <FactorPreview factors={rows} />}
+  </>
   if (view === 'catalog') return <>
     <PageHeader title="Reference factor catalog" description="Import source-backed candidates as drafts.">{back}</PageHeader>
     <ReferenceFactors factors={rows} onImported={factors.reload} />
@@ -317,6 +323,7 @@ export default function Factors() {
       <PageHeader title="Emission factors" description="Manage the approved factors used by the GHG engine.">
         <PageActions>
           <ActionLink primary to="/factors?view=calculate">Calculate emissions</ActionLink>
+          <ActionLink to="/factors?view=preview">Factor &amp; biomass preview</ActionLink>
           <ActionLink to="/factors?view=new">+ Add factor</ActionLink>
           <ActionLink to="/factors?view=catalog">Reference catalog</ActionLink>
         </PageActions>

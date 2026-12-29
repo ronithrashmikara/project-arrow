@@ -5,10 +5,12 @@ import re
 from typing import Any
 
 from app.classifier.model import MODEL_VERSION, predict_category
+from app.classifier.activity_evidence import guarded_prediction
 from app.classifier.schemas import ClassificationRequest, ClassificationBatch
+from app.classifier.item_matching import compatible_identity, fuel_identity, SPECIFIC_FUELS
 from app.ghg.units import convert_to_base_unit
 
-SCOPES = {"electricity": 2, "diesel": 1, "petrol": 1, "lpg": 1, "kerosene": 1,
+SCOPES = {"fuel": 1, "electricity": 2, "diesel": 1, "petrol": 1, "lpg": 1, "kerosene": 1,
           "food": 3, "waste": 3, "laundry": 3, "water": 3}
 CATEGORY_ALIASES = {
     "grid electricity": "electricity", "diesel fuel": "diesel", "gasoline": "petrol",
@@ -18,14 +20,21 @@ CATEGORY_ALIASES = {
 
 
 def category_key(value):
-    key = str(value).strip().casefold()
+    key = " ".join(str(value).replace("_", " ").strip().casefold().split())
     return CATEGORY_ALIASES.get(key, key)
 
 
 def matching_factors(rows, category, request):
     matches = {}
     for row in rows:
-        if row["status"] != "APPROVED" or category_key(row["category"]) != category or row["scope"] != SCOPES[category]:
+        row_category = category_key(row["category"])
+        if row["status"] != "APPROVED" or row["scope"] != SCOPES.get(category):
+            continue
+        # Generic fuel rows may serve a specific liquid/gas category only when
+        # their explicit item identity also matches; never a category-only fallback.
+        if row_category != category and not (row_category == "fuel" and category in SPECIFIC_FUELS):
+            continue
+        if not compatible_identity(category, row, request.description):
             continue
         if row.get("valid_from") and request.reporting_date < row["valid_from"]:
             continue
@@ -59,13 +68,13 @@ class SmartClassifier:
         self.predictor = predictor
 
     def classify(self, request: ClassificationRequest):
-        prediction = self.predictor(request.description)
+        prediction = guarded_prediction(request.description, self.predictor)
         category = prediction["category"] if not request.ocr_needs_review else None
         prediction = {**prediction, "category": category}
         candidates = matching_factors(self.read_approved_factors(), category, request) if category else []
         # The model cannot infer actual combustion equipment or lifecycle boundaries.
         # Even a unique candidate is a suggestion for human confirmation only.
-        suggested = candidates[0] if len(candidates) == 1 and category not in {"food", "waste", "laundry", "water"} else None
+        suggested = candidates[0] if len(candidates) == 1 and category not in {"food", "fuel", "waste", "laundry", "water"} else None
         if request.ocr_needs_review:
             reason = "OCR extraction needs review. Confirm the activity value, unit and description before requesting factors."
         elif not category:
@@ -75,7 +84,7 @@ class SmartClassifier:
         elif len(candidates) > 1:
             reason = "Multiple compatible factors. Review source and select the appropriate one."
         elif suggested is None:
-            reason = "Category alone cannot determine the Scope 3 calculation boundary. Review the candidate manually."
+            reason = "Review the candidate manually: category and item match do not establish the activity scope or calculation boundary."
         else:
             reason = "One compatible factor found. Confirm source, scope and applicability before use."
         return {

@@ -36,7 +36,7 @@ export default function Classifier() {
       if (inputs.reporting_date) body.reporting_date = inputs.reporting_date
       const result = await request('/classifier/predict', { method: 'POST', body })
       setPrediction(result)
-      if (result.suggested_factor) setChosen(String(result.suggested_factor.id))
+      // Keep explicit human selection, even for one approved suggestion.
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -84,16 +84,17 @@ export default function Classifier() {
       <Panel title="AI prediction">
         <RecordDetails fields={[
           ['Category', prediction.category ?? 'Manual review required'],
-          ['Top model suggestion', prediction.suggested_category],
-          ['Confidence score (uncalibrated)', pct(prediction.confidence)],
+          ['Top model suggestion', prediction.category ? prediction.suggested_category : 'Not accepted'],
+          ['Confidence score (uncalibrated)', prediction.category && prediction.confidence != null ? pct(prediction.confidence) : 'Not applicable'],
           ['Potential scope', prediction.scope],
           ['Model', prediction.model_version],
           ['Reporting date', prediction.reporting_date],
         ]}/>
         <Status warning>Human review required</Status>
         <p>{prediction.reason}</p>
+        <p><Link to="/factors?view=preview" state={{preview:{...inputs,category:prediction.category||'',reporting_date:prediction.reporting_date}}}>Review related draft factors in development preview</Link></p>
         {!prediction.category && <Link to="/factors">Review factors manually</Link>}
-        <p>Alternatives: {prediction.alternatives.map((item) => `${item.category} (${pct(item.confidence)})`).join(' · ')}</p>
+        {prediction.category && prediction.alternatives?.length > 0 && <p>Alternatives: {prediction.alternatives.map((item) => `${item.category} (${pct(item.confidence)})`).join(' · ')}</p>}
       </Panel>
       <Panel title="Compatible approved factors">
         <DataTable resource={{ data: prediction.factor_candidates }} empty="No compatible approved factor. Review the description, unit, date and factor library." columns={[

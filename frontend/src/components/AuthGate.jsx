@@ -166,9 +166,39 @@ function AuthenticatedAdmin({ children }) {
   useEffect(() => {
     if (!token) return
     const controller = new AbortController()
-    request('/auth/session', { signal: controller.signal })
-      .then((profile) => setAccess({ token, profile }))
-      .catch((failure) => { if (!controller.signal.aborted) setAccess({ token, error: failure.message }) })
+    async function checkAccess() {
+      try {
+        const { data, error } =
+          await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
+
+        if (error) throw error
+        if (!data) throw new Error('Unable to check MFA status.')
+        if (controller.signal.aborted) return
+
+        if (data.currentLevel === 'aal1' || data.currentLevel === null) {
+          setAccess({ token, needsMfa: true })
+          return
+        }
+
+        if (data.currentLevel !== 'aal2') {
+          throw new Error('Unsupported authentication level.')
+        }
+
+        const profile = await request('/auth/session', {
+          signal: controller.signal
+        })
+
+        if (!controller.signal.aborted) {
+          setAccess({ token, profile })
+        }
+      } catch (failure) {
+        if (!controller.signal.aborted) {
+          setAccess({ token, error: failure.message })
+        }
+      }
+    }
+
+    checkAccess()
     return () => controller.abort()
   }, [token])
 
@@ -211,6 +241,7 @@ function AuthenticatedAdmin({ children }) {
       <h1>Project Arrow</h1>
       {session === undefined || (session && !current) ? <p role="status">Checking your session…</p>
         : !session ? <Login onError={setError} />
+        : current.needsMfa ? <Mfa key={session.user.id} userId={session.user.id} onError={setError} onVerified={() => setWindowRevision((value) => value + 1)} />
         : current.error ? <p className="error" role="alert">{current.error}</p>
         : current.profile.role !== 'ADMIN' ? <p className="error" role="alert">This account has no active administrator role.</p>
         : current.profile.aal === 'aal2' ? <p role="alert">Your 30-minute admin window has expired or is unavailable. Sign out and sign in again.</p>

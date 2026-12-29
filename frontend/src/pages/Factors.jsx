@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { ActionLink, DataTable, PageActions, PageHeader, Panel, RecordDetails, ResourceNotice, Status } from '../components/AdminUi'
 import CreateForm from '../components/CreateForm'
 import ReferenceFactors from '../components/ReferenceFactors'
+import BulkFactorApproval from '../components/BulkFactorApproval'
 import FactorPreview from '../components/FactorPreview'
 import { request } from '../lib/api'
 import { useResource } from '../lib/useResource'
@@ -295,6 +296,10 @@ export default function Factors() {
     <PageHeader title="Factor and biomass preview" description="Development calculations using the accessible factor library. No official records are saved.">{back}</PageHeader>
     {factors.loading || factors.error ? <Panel title="Factor library"><ResourceNotice resource={factors} /></Panel> : <FactorPreview factors={rows} />}
   </>
+  if (view === 'bulk-approval') return <>
+    <PageHeader title="Bulk approval" description="Review and approve selected draft factors using the existing authorization checks.">{back}</PageHeader>
+    <BulkFactorApproval resource={factors} request={request} />
+  </>
   if (view === 'catalog') return <>
     <PageHeader title="Reference factor catalog" description="Import source-backed candidates as drafts.">{back}</PageHeader>
     <ReferenceFactors factors={rows} onImported={factors.reload} />
@@ -326,6 +331,7 @@ export default function Factors() {
           <ActionLink to="/factors?view=preview">Factor &amp; biomass preview</ActionLink>
           <ActionLink to="/factors?view=new">+ Add factor</ActionLink>
           <ActionLink to="/factors?view=catalog">Reference catalog</ActionLink>
+          <ActionLink to="/factors?view=bulk-approval">Bulk Approve</ActionLink>
         </PageActions>
       </PageHeader>
       <Panel title="Factor library">

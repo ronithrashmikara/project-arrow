@@ -566,3 +566,111 @@ def test_scope3_edge_case_validations_return_403_or_422_never_500():
             )
     finally:
         app.dependency_overrides.clear()
+
+
+def test_scope3_operation_id_idempotency_intentional_duplicates_and_property_isolation():
+    """Verify (property_id, operation_id) deduplication without blocking intentional identical submissions."""
+    repo = InMemoryScope3Repository()
+    hotel_a = _make_auth("usr-hotel-a", "representative", ["prop-hotel-a"])
+    hotel_b = _make_auth("usr-hotel-b", "representative", ["prop-hotel-b"])
+    active_auth = {"ctx": hotel_a}
+
+    app.dependency_overrides[get_scope3_repository] = lambda: repo
+    app.dependency_overrides[get_scope3_auth_context] = lambda: active_auth["ctx"]
+    client = TestClient(app)
+
+    laundry_base = {
+        "property_id": "prop-hotel-a",
+        "category": "laundry",
+        "period": "2026-10-01",
+        "linen_weight_kg": 10.0,
+        "vendor_name": "Southern Linen Care",
+    }
+
+    try:
+        # 1. Replay of the SAME 10 kg laundry submission with the SAME operation_id -> 1 row, 10 kg total
+        r1 = client.post(
+            "/api/v1/scope3/entries",
+            headers={"Idempotency-Key": "op-laundry-001"},
+            json={**laundry_base, "operation_id": "op-laundry-001"},
+        )
+        assert r1.status_code == 201
+        first_entry = r1.json()
+        assert first_entry["operation_id"] == "op-laundry-001"
+        assert first_entry["quantity"] == 10.0
+
+        r1_replay = client.post(
+            "/api/v1/scope3/entries",
+            headers={"Idempotency-Key": "op-laundry-001"},
+            json={**laundry_base, "operation_id": "op-laundry-001"},
+        )
+        assert r1_replay.status_code == 201
+        replayed_entry = r1_replay.json()
+        assert replayed_entry["id"] == first_entry["id"]
+
+        rows_after_replay = client.get("/api/v1/scope3/entries").json()
+        assert len(rows_after_replay) == 1
+        assert sum(r["quantity"] for r in rows_after_replay) == 10.0
+
+        # 2. Second INTENTIONAL 10 kg laundry submission with a DISTINCT operation_id -> 2 rows, 20 kg total
+        r2 = client.post(
+            "/api/v1/scope3/entries",
+            headers={"Idempotency-Key": "op-laundry-002"},
+            json={**laundry_base, "operation_id": "op-laundry-002"},
+        )
+        assert r2.status_code == 201
+        assert r2.json()["id"] != first_entry["id"]
+
+        rows_after_second = client.get("/api/v1/scope3/entries").json()
+        assert len(rows_after_second) == 2
+        assert sum(r["quantity"] for r in rows_after_second) == 20.0
+
+        # 3. Cross-property isolation: Property B uses the SAME operation_id ('op-laundry-001') -> no collision!
+        active_auth["ctx"] = hotel_b
+        r_b = client.post(
+            "/api/v1/scope3/entries",
+            headers={"Idempotency-Key": "op-laundry-001"},
+            json={
+                **laundry_base,
+                "property_id": "prop-hotel-b",
+                "operation_id": "op-laundry-001",
+            },
+        )
+        assert r_b.status_code == 201
+        assert r_b.json()["property_id"] == "prop-hotel-b"
+        assert r_b.json()["id"] != first_entry["id"]
+
+        b_rows = client.get("/api/v1/scope3/entries").json()
+        assert len(b_rows) == 1
+        assert b_rows[0]["quantity"] == 10.0
+
+        # 4. Blank/whitespace operation_id or mismatched Idempotency-Key header -> 422
+        assert (
+            client.post(
+                "/api/v1/scope3/entries",
+                json={**laundry_base, "property_id": "prop-hotel-b", "operation_id": "   "},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/scope3/entries",
+                headers={"Idempotency-Key": "   "},
+                json={**laundry_base, "property_id": "prop-hotel-b"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/scope3/entries",
+                headers={"Idempotency-Key": "op-header-diff"},
+                json={
+                    **laundry_base,
+                    "property_id": "prop-hotel-b",
+                    "operation_id": "op-body-diff",
+                },
+            ).status_code
+            == 422
+        )
+    finally:
+        app.dependency_overrides.clear()

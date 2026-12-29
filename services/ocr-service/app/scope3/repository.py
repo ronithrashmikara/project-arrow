@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 import math
-from typing import Collection, List, Optional, Protocol, runtime_checkable
+from typing import Collection, Dict, List, Optional, Protocol, Tuple, runtime_checkable
 import uuid
 
 from app.schemas.scope3 import (
@@ -54,6 +54,7 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
 
     def __init__(self) -> None:
         self._entries: List[Scope3EntryResponse] = []
+        self._operation_index: Dict[Tuple[str, str], Scope3EntryResponse] = {}
 
     def list_food_categories(self) -> List[FoodCategoryItem]:
         return list(FOOD_CATEGORIES)
@@ -82,7 +83,20 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
                 raise Scope3ValidationError("property_id is required.")
             effective_property_id = payload.property_id.strip()
 
-        scoped_payload = payload.model_copy(update={"property_id": effective_property_id})
+        cleaned_operation_id: Optional[str] = None
+        if payload.operation_id is not None:
+            cleaned_operation_id = payload.operation_id.strip()
+            if not cleaned_operation_id:
+                raise Scope3ValidationError("operation_id cannot be blank.")
+            if len(cleaned_operation_id) > 128:
+                raise Scope3ValidationError("operation_id exceeds maximum length of 128 characters.")
+
+        scoped_payload = payload.model_copy(
+            update={
+                "property_id": effective_property_id,
+                "operation_id": cleaned_operation_id,
+            }
+        )
 
         if scoped_payload.category == Scope3Category.FOOD:
             entry = self._build_food_entry(scoped_payload)
@@ -94,6 +108,14 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
             entry = self._build_transport_entry(scoped_payload)
         else:
             raise Scope3ValidationError(f"Unsupported Scope 3 category: {scoped_payload.category}")
+
+        # Enforce idempotency per (authorized property_id, operation_id)
+        if cleaned_operation_id is not None:
+            op_key = (effective_property_id, cleaned_operation_id)
+            existing = self._operation_index.get(op_key)
+            if existing is not None:
+                return existing
+            self._operation_index[op_key] = entry
 
         self._entries.append(entry)
         return entry
@@ -130,6 +152,7 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
 
     def clear(self) -> None:
         self._entries.clear()
+        self._operation_index.clear()
 
     # -- category builders & validation ------------------------------------
 
@@ -155,6 +178,7 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
         return Scope3EntryResponse(
             id=str(uuid.uuid4()),
             property_id=payload.property_id,
+            operation_id=payload.operation_id,
             submission_id=payload.submission_id,
             category=Scope3Category.FOOD,
             period=payload.period,
@@ -193,6 +217,7 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
         return Scope3EntryResponse(
             id=str(uuid.uuid4()),
             property_id=payload.property_id,
+            operation_id=payload.operation_id,
             submission_id=payload.submission_id,
             category=Scope3Category.WASTE,
             period=payload.period,
@@ -224,6 +249,7 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
         return Scope3EntryResponse(
             id=str(uuid.uuid4()),
             property_id=payload.property_id,
+            operation_id=payload.operation_id,
             submission_id=payload.submission_id,
             category=Scope3Category.LAUNDRY,
             period=payload.period,
@@ -259,6 +285,7 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
         return Scope3EntryResponse(
             id=str(uuid.uuid4()),
             property_id=payload.property_id,
+            operation_id=payload.operation_id,
             submission_id=payload.submission_id,
             category=Scope3Category.TRANSPORT,
             period=payload.period,

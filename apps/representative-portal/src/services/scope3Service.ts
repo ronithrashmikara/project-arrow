@@ -215,26 +215,33 @@ export function reconcilePropertyEntries(
   }
 
   const syncedClientIds = new Set<string>();
+  const syncedOperationIds = new Set<string>();
 
   for (const remote of remoteEntries) {
     const existingLocal = localById.get(remote.id);
     const merged: Scope3Entry = {
       ...remote,
-      client_id: remote.client_id ?? existingLocal?.client_id ?? undefined,
+      client_id: remote.client_id ?? existingLocal?.client_id ?? remote.operation_id ?? undefined,
+      operation_id: remote.operation_id ?? existingLocal?.operation_id ?? undefined,
       sync_status: 'synced',
     };
     byId.set(remote.id, merged);
     if (merged.client_id) {
       syncedClientIds.add(merged.client_id);
     }
+    if (merged.operation_id) {
+      syncedOperationIds.add(merged.operation_id);
+    }
   }
 
   for (const local of localEntries) {
     const localClientId = local.client_id ?? local.id;
+    const localOpId = local.operation_id ?? local.client_id ?? local.id;
     if (
       isPendingStatus(local.sync_status) &&
       !byId.has(local.id) &&
-      !syncedClientIds.has(localClientId)
+      !syncedClientIds.has(localClientId) &&
+      !syncedOperationIds.has(localOpId)
     ) {
       byId.set(local.id, local);
     }
@@ -346,12 +353,20 @@ function validateScope3Input(
   }
 }
 
+function generateOperationId(category: Scope3EntryCreateInput['category']): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `s3-${category}-${crypto.randomUUID()}`;
+  }
+  return `s3-${category}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 function buildPendingLocalEntry(
   input: Scope3EntryCreateInput,
   foodCategories: FoodCategoryItem[],
+  operationId: string,
 ): Scope3Entry {
   const now = new Date().toISOString();
-  const id = `s3-${input.category}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const id = operationId;
   const recordedBy = input.recorded_by?.trim() || 'Hotel Sustainability Rep';
   const notes = input.notes?.trim() || null;
 
@@ -364,7 +379,8 @@ function buildPendingLocalEntry(
 
     return {
       id,
-      client_id: id,
+      client_id: operationId,
+      operation_id: operationId,
       property_id: input.property_id,
       submission_id: input.submission_id ?? null,
       category: 'food',
@@ -394,7 +410,8 @@ function buildPendingLocalEntry(
 
     return {
       id,
-      client_id: id,
+      client_id: operationId,
+      operation_id: operationId,
       property_id: input.property_id,
       submission_id: input.submission_id ?? null,
       category: 'waste',
@@ -420,7 +437,8 @@ function buildPendingLocalEntry(
 
     return {
       id,
-      client_id: id,
+      client_id: operationId,
+      operation_id: operationId,
       property_id: input.property_id,
       submission_id: input.submission_id ?? null,
       category: 'laundry',
@@ -445,7 +463,8 @@ function buildPendingLocalEntry(
 
   return {
     id,
-    client_id: id,
+    client_id: operationId,
+    operation_id: operationId,
     property_id: input.property_id,
     submission_id: input.submission_id ?? null,
     category: 'transport',
@@ -592,19 +611,34 @@ export async function createScope3Entry(params: {
 
   validateScope3Input(input, foodCategories);
 
+  // Generate a stable operation_id BEFORE the first POST attempt so lost-response retries are idempotent
+  const operationId = input.operation_id?.trim() || generateOperationId(input.category);
+  const requestPayload: Scope3EntryCreateInput = {
+    ...input,
+    operation_id: operationId,
+  };
+
   let savedEntry: Scope3Entry | null = null;
 
   if (isOnline) {
     try {
       const res = await fetchWithTimeout(`${API_BASE_URL}/scope3/entries`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': operationId,
+        },
+        body: JSON.stringify(requestPayload),
       });
 
       if (res.ok) {
         const remote: Scope3Entry = await res.json();
-        savedEntry = { ...remote, sync_status: 'synced' };
+        savedEntry = {
+          ...remote,
+          client_id: operationId,
+          operation_id: remote.operation_id ?? operationId,
+          sync_status: 'synced',
+        };
       } else {
         const detail = await extractHttpErrorDetail(res, '');
         throw buildHttpError(res.status, detail);
@@ -614,12 +648,12 @@ export async function createScope3Entry(params: {
       if (!isNetworkOrTransportError(err)) {
         throw err;
       }
-      // Genuine transport failure -> fall through to local pending queue
+      // Genuine transport failure -> fall through to local pending queue with the SAME operationId
     }
   }
 
   if (!savedEntry) {
-    savedEntry = buildPendingLocalEntry(input, foodCategories);
+    savedEntry = buildPendingLocalEntry(requestPayload, foodCategories, operationId);
   }
 
   // Persist into per-property local store FIRST; quota/write errors propagate before ledger or success
@@ -708,8 +742,10 @@ export async function createScope3Entry(params: {
 
 /** Reconstruct the backend POST payload from a locally queued Scope 3 entry. */
 export function toCreateInputFromPendingEntry(entry: Scope3Entry): Scope3EntryCreateInput {
+  const operationId = entry.operation_id ?? entry.client_id ?? entry.id;
   const base: Scope3EntryCreateInput = {
     property_id: entry.property_id,
+    operation_id: operationId,
     submission_id: entry.submission_id ?? null,
     category: entry.category,
     period: entry.period,
@@ -828,12 +864,16 @@ export async function syncPendingScope3Entries(
 
     for (const pendingEntry of pendingQueue) {
       const payload = toCreateInputFromPendingEntry(pendingEntry);
+      const operationId = payload.operation_id ?? pendingEntry.client_id ?? pendingEntry.id;
 
       let remote: Scope3Entry;
       try {
         const res = await fetchWithTimeout(`${API_BASE_URL}/scope3/entries`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': operationId,
+          },
           body: JSON.stringify(payload),
         });
 
@@ -868,6 +908,7 @@ export async function syncPendingScope3Entries(
       const confirmedEntry: Scope3Entry = {
         ...remote,
         client_id: clientId,
+        operation_id: remote.operation_id ?? operationId,
         sync_status: 'synced',
       };
 
@@ -881,7 +922,8 @@ export async function syncPendingScope3Entries(
         (e) =>
           e.id !== pendingEntry.id &&
           e.id !== confirmedEntry.id &&
-          (e.client_id ?? e.id) !== clientId,
+          (e.client_id ?? e.id) !== clientId &&
+          (e.operation_id == null || e.operation_id !== operationId),
       );
       const nextPropList = sortNewestFirst([confirmedEntry, ...deduplicated]);
 

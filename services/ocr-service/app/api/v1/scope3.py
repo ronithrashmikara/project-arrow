@@ -9,7 +9,7 @@ from functools import lru_cache
 import os
 import re
 from typing import Annotated, FrozenSet, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 
 from app.schemas.scope3 import (
     FoodCategoryItem,
@@ -247,10 +247,50 @@ async def create_scope3_entry(
     payload: Scope3EntryCreate,
     repo: Scope3RepositoryDep,
     auth: Scope3AuthDep,
+    idempotency_key: Optional[str] = Header(
+        default=None,
+        alias="Idempotency-Key",
+        description="Optional idempotency key matching payload.operation_id for safe retries.",
+    ),
 ) -> Scope3EntryResponse:
     authorized_property_id = auth.resolve_write_property_id(payload.property_id)
+
+    cleaned_payload_op: Optional[str] = None
+    if payload.operation_id is not None:
+        cleaned_payload_op = payload.operation_id.strip()
+        if not cleaned_payload_op:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="operation_id cannot be blank.",
+            )
+
+    cleaned_header_op: Optional[str] = None
+    if idempotency_key is not None:
+        cleaned_header_op = idempotency_key.strip()
+        if not cleaned_header_op:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Idempotency-Key header cannot be blank.",
+            )
+
+    if cleaned_payload_op and cleaned_header_op and cleaned_payload_op != cleaned_header_op:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="operation_id and Idempotency-Key header must match when both are provided.",
+        )
+
+    effective_op_id = cleaned_payload_op or cleaned_header_op
+    effective_payload = (
+        payload.model_copy(update={"operation_id": effective_op_id})
+        if effective_op_id != payload.operation_id
+        else payload
+    )
+
     try:
-        return repo.create_entry(payload, authorized_property_id=authorized_property_id)
+        return repo.create_entry(
+            effective_payload,
+            authorized_property_id=authorized_property_id,
+        )
     except Scope3AuthorizationError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

@@ -99,6 +99,12 @@ class Scope3EntryCreate(BaseModel):
         max_length=64,
         description="Target property ID (validated against authenticated membership; derived automatically for single-property users when omitted).",
     )
+    operation_id: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        description="Optional client-generated idempotency key unique per (property_id, operation_id).",
+    )
     submission_id: Optional[str] = Field(default=None, max_length=64)
     category: Scope3Category
     period: date = Field(..., description="Billing month date (YYYY-MM-01).")
@@ -136,6 +142,7 @@ class Scope3EntryResponse(BaseModel):
 
     id: str
     property_id: str
+    operation_id: Optional[str] = None
     submission_id: Optional[str] = None
     category: Scope3Category
     period: date

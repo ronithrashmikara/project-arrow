@@ -442,4 +442,179 @@ describe('scope3Service — HTTP error handling, cache reconciliation, quota err
     assert.deepEqual(readScope3Store().byProperty, {});
     assert.equal(getLedgerEntries().length, 0);
   });
+
+  it('sends the same operation_id across a lost-response initial POST and replay retry (1 server row, 1 ledger row, 10 kg total)', async () => {
+    const laundryInput: Scope3EntryCreateInput = {
+      property_id: 'prop-hotel-a',
+      category: 'laundry',
+      period: '2026-10-01',
+      linen_weight_kg: 10,
+      vendor_name: 'Southern Linen Care',
+      recorded_by: 'Rep A',
+    };
+
+    // Simulated backend idempotency store keyed by (property_id, operation_id)
+    const serverByOpKey = new Map<string, Scope3Entry>();
+    const serverRows: Scope3Entry[] = [];
+    const observedBodyOpIds: string[] = [];
+    const observedHeaderKeys: string[] = [];
+    let attempt = 0;
+
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      attempt += 1;
+      const body = JSON.parse(String(init?.body || '{}')) as Scope3EntryCreateInput;
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const opId = body.operation_id || '';
+      const headerKey = headers['Idempotency-Key'] || '';
+      observedBodyOpIds.push(opId);
+      observedHeaderKeys.push(headerKey);
+
+      assert.ok(opId.length > 0, 'operation_id must be generated before first POST');
+      assert.equal(headerKey, opId, 'Idempotency-Key header must match operation_id');
+
+      const dedupKey = `${body.property_id}::${opId}`;
+      let committed = serverByOpKey.get(dedupKey);
+      if (!committed) {
+        committed = {
+          id: `srv-laundry-${serverRows.length + 1}`,
+          property_id: body.property_id,
+          operation_id: opId,
+          category: 'laundry',
+          period: body.period,
+          quantity: body.linen_weight_kg || 0,
+          unit: 'kg',
+          display_label: 'Outsourced Laundry',
+          sub_label: body.vendor_name || '',
+          vendor_name: body.vendor_name || '',
+          recorded_by: body.recorded_by || 'Rep A',
+          created_at: '2026-10-21T10:00:00.000Z',
+          sync_status: 'synced',
+        };
+        serverByOpKey.set(dedupKey, committed);
+        serverRows.push(committed);
+      }
+
+      // Attempt 1: server COMMITTED the 10 kg entry, but the response was lost in transit!
+      if (attempt === 1) {
+        throw new TypeError('Failed to fetch (response lost after server commit)');
+      }
+
+      // Attempt 2: replay returns the existing server entry without duplicating
+      return jsonResponse(201, committed);
+    }) as typeof fetch;
+
+    // 1. Initial POST commits on server, drops response -> queued locally as pending with same operation_id
+    const pendingEntry = await createScope3Entry({
+      input: laundryInput,
+      foodCategories: STARTER_FOOD_CATEGORIES,
+      isOnline: true,
+    });
+    assert.equal(pendingEntry.sync_status, 'pending');
+    assert.equal(pendingEntry.operation_id, observedBodyOpIds[0]);
+    assert.equal(serverRows.length, 1);
+
+    // 2. Replay sends exact same operation_id -> server returns existing row; 1 local row, 1 ledger row, 10 kg total
+    const syncRes = await syncPendingScope3Entries({ propertyId: 'prop-hotel-a', isOnline: true });
+    assert.equal(syncRes.attempted, 1);
+    assert.equal(syncRes.synced, 1);
+    assert.equal(syncRes.failed, 0);
+
+    assert.equal(observedBodyOpIds.length, 2);
+    assert.equal(observedBodyOpIds[0], observedBodyOpIds[1]);
+    assert.equal(observedHeaderKeys[0], observedHeaderKeys[1]);
+
+    // Zero duplicate rows on server, local store, or Confirmed Ledger (10 kg total)
+    assert.equal(serverRows.length, 1);
+    assert.equal(
+      serverRows.reduce((sum, r) => sum + r.quantity, 0),
+      10,
+    );
+
+    const localRows = readScope3Store().byProperty['prop-hotel-a'] ?? [];
+    assert.equal(localRows.length, 1);
+    assert.equal(localRows[0].sync_status, 'synced');
+    assert.equal(localRows[0].quantity, 10);
+
+    const ledgerRows = getLedgerEntries();
+    assert.equal(ledgerRows.length, 1);
+    assert.equal(ledgerRows[0].syncStatus, 'synced');
+    assert.equal(ledgerRows[0].numericValue, 10);
+  });
+
+  it('creates distinct entries with distinct operation_ids for separate intentional submissions with identical values (20 kg total)', async () => {
+    const laundryInput: Scope3EntryCreateInput = {
+      property_id: 'prop-hotel-a',
+      category: 'laundry',
+      period: '2026-10-01',
+      linen_weight_kg: 10,
+      vendor_name: 'Southern Linen Care',
+      recorded_by: 'Rep A',
+    };
+
+    const serverByOpKey = new Map<string, Scope3Entry>();
+    const serverRows: Scope3Entry[] = [];
+    const seenOpIds: string[] = [];
+
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}')) as Scope3EntryCreateInput;
+      const opId = body.operation_id || '';
+      seenOpIds.push(opId);
+      const dedupKey = `${body.property_id}::${opId}`;
+      let entry = serverByOpKey.get(dedupKey);
+      if (!entry) {
+        entry = {
+          id: `srv-laundry-${serverRows.length + 1}`,
+          property_id: body.property_id,
+          operation_id: opId,
+          category: 'laundry',
+          period: body.period,
+          quantity: body.linen_weight_kg || 0,
+          unit: 'kg',
+          display_label: 'Outsourced Laundry',
+          sub_label: body.vendor_name || '',
+          vendor_name: body.vendor_name || '',
+          recorded_by: body.recorded_by || 'Rep A',
+          created_at: `2026-10-21T10:0${serverRows.length}:00.000Z`,
+          sync_status: 'synced',
+        };
+        serverByOpKey.set(dedupKey, entry);
+        serverRows.push(entry);
+      }
+      return jsonResponse(201, entry);
+    }) as typeof fetch;
+
+    const first = await createScope3Entry({
+      input: laundryInput,
+      foodCategories: STARTER_FOOD_CATEGORIES,
+      isOnline: true,
+    });
+    const second = await createScope3Entry({
+      input: laundryInput,
+      foodCategories: STARTER_FOOD_CATEGORIES,
+      isOnline: true,
+    });
+
+    assert.equal(seenOpIds.length, 2);
+    assert.notEqual(seenOpIds[0], seenOpIds[1]);
+    assert.notEqual(first.id, second.id);
+    assert.equal(serverRows.length, 2);
+    assert.equal(
+      serverRows.reduce((sum, r) => sum + r.quantity, 0),
+      20,
+    );
+
+    const localRows = readScope3Store().byProperty['prop-hotel-a'] ?? [];
+    assert.equal(localRows.length, 2);
+    assert.equal(
+      localRows.reduce((sum, r) => sum + r.quantity, 0),
+      20,
+    );
+
+    const ledgerRows = getLedgerEntries();
+    assert.equal(ledgerRows.length, 2);
+    assert.equal(
+      ledgerRows.reduce((sum, r) => sum + (r.numericValue || 0), 0),
+      20,
+    );
+  });
 });

@@ -62,6 +62,8 @@ export interface Scope3EvidenceAttachment {
 
 export interface Scope3EntryCreateInput {
   property_id: string;
+  /** Stable client-generated idempotency key sent on initial POST and every retry. */
+  operation_id?: string | null;
   submission_id?: string | null;
   category: Scope3Category;
   period: string; // YYYY-MM-01
@@ -98,6 +100,8 @@ export interface Scope3Entry {
   id: string;
   /** Stable client-side correlation ID retained across offline replay and ledger sync. */
   client_id?: string | null;
+  /** Stable idempotency key unique per (property_id, operation_id). */
+  operation_id?: string | null;
   property_id: string;
   submission_id?: string | null;
   category: Scope3Category;

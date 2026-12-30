@@ -4,7 +4,7 @@ import { ActionLink, DataTable, PageActions, PageHeader, Panel, RecordDetails, R
 import CreateForm from '../components/CreateForm'
 import ReferenceFactors from '../components/ReferenceFactors'
 import BulkFactorApproval from '../components/BulkFactorApproval'
-import FactorPreview from '../components/FactorPreview'
+import FactorPreview, { Biomass } from '../components/FactorPreview'
 import CsvEmissionCalculator from '../components/CsvEmissionCalculator'
 import { request } from '../lib/api'
 import { useResource } from '../lib/useResource'
@@ -291,8 +291,17 @@ export default function Factors() {
 
   const back = <PageActions><ActionLink to="/factors">Back to factor library</ActionLink></PageActions>
   if (view === 'calculate') return <>
-    <PageHeader title="Emission calculator" description="Calculate emissions using an approved, date-valid factor.">{back}</PageHeader>
+    <PageHeader title="Emission calculator" description="Calculate emissions using an approved, date-valid factor."><PageActions><ActionLink primary to="/factors?view=biomass">Biomass calculator (demo)</ActionLink><ActionLink to="/factors">Back to factor library</ActionLink></PageActions></PageHeader>
     {factors.loading || factors.error ? <Panel title="Approved factors"><ResourceNotice resource={factors} /></Panel> : <Calculation factors={rows} />}
+  </>
+  if (view === 'biomass') return <>
+    <PageHeader title="Biomass combustion calculator" description="Development preview only. Separate biogenic CO₂ memo and Scope 1 CH₄/N₂O; no official record is saved.">
+      <PageActions>
+        <ActionLink primary to="/factors?view=calculate">Emission calculator</ActionLink>
+        <ActionLink to="/factors">Back to factor library</ActionLink>
+      </PageActions>
+    </PageHeader>
+    <Biomass />
   </>
   if (view === 'preview') return <>
     <PageHeader title="Factor and biomass preview" description="Development calculations using the accessible factor library. No official records are saved.">{back}</PageHeader>
@@ -331,6 +340,7 @@ export default function Factors() {
         <PageActions>
           <ActionLink primary to="/factors?view=calculate">Calculate emissions</ActionLink>
           <ActionLink to="/factors?view=preview">Factor &amp; biomass preview</ActionLink>
+          <ActionLink to="/factors?view=biomass">Biomass calculator (demo)</ActionLink>
           <ActionLink to="/factors?view=new">+ Add factor</ActionLink>
           <ActionLink to="/factors?view=catalog">Reference catalog</ActionLink>
           <ActionLink to="/factors?view=bulk-approval">Bulk Approve</ActionLink>

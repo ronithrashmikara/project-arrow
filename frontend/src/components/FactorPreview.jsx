@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { DataTable, Panel, RecordDetails, Status } from './AdminUi'
+import BiomassCsvCalculator from './BiomassCsvCalculator'
 import { categories, shortlist, preview, biomassPreview, getBiomassNcv } from '../lib/factorPreview'
 
 const today = () => { const d=new Date(); return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-') }
@@ -24,15 +25,17 @@ function Result({result,biomass=false}){
     <button type="button" onClick={()=>download(result)}>Download demo JSON</button>
   </div>
 }
-function Biomass(){
+export function Biomass(){
   const [v,setV]=useState({fuel:'',quantity:'',unit:'MJ',ncv:'',ncvSource:'',day:today(),confirmed:false})
   const [result,setResult]=useState(null),[error,setError]=useState('')
   function update(e){const {name,value,checked,type}=e.target;setV(old=>({...old,[name]:type==='checkbox'?checked:value,confirmed:name==='confirmed'?checked:false}));setResult(null);setError('')}
   function run(e){e.preventDefault();setResult(null);setError('');try{setResult(calculateWithReferenceNCV({...v,confirmed:true}))}catch(err){setError(err.message)}}
-  return <Panel title="Biomass combustion preview">
+  return <>
+    <Panel title="Biomass combustion preview">
+    <Status warning>Development preview only — not for official reporting</Status>
     <p>Separate biogenic CO₂ memo. Use a documented fuel class; no automatic conversion from kg without a fuel-specific NCV.</p>
     <form onSubmit={run}>
-      <div className="form-grid">
+      <div className="form-grid" style={{gridTemplateColumns:'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',gap:'16px',marginBottom:'16px'}}>
         <label>Fuel class<select name="fuel" value={v.fuel} onChange={update} required><option value="">Choose fuel</option><option value="charcoal">Charcoal</option><option value="wood">Wood / firewood / eligible wood waste</option><option value="other">Other primary solid biomass</option></select></label>
         <label>Activity value<input name="quantity" inputMode="decimal" value={v.quantity} onChange={update} required /></label>
         <label>Activity unit<select name="unit" value={v.unit} onChange={update}><option>MJ</option><option>kg</option></select></label>
@@ -51,7 +54,9 @@ function Biomass(){
     </form>
     {error&&<p role="alert" className="error">{error}</p>}{result&&<Result result={result} biomass/>}
     <p><a href="https://www.ipcc-nggip.iges.or.jp/public/2006gl/pdf/2_Volume2/V2_2_Ch2_Stationary_Combustion.pdf" target="_blank" rel="noreferrer">IPCC combustion factors</a> · <a href="https://www.ipcc.ch/report/ar6/wg3/downloads/report/IPCC_AR6_WGIII_Annex-II.pdf" target="_blank" rel="noreferrer">GWP100</a> · <a href="https://ghgprotocol.org/calculation-tools-faq" target="_blank" rel="noreferrer">GHG Protocol reporting</a></p>
-  </Panel>
+    </Panel>
+    <BiomassCsvCalculator />
+  </>
 }
 export default function FactorPreview({ factors }){
   const location=useLocation()

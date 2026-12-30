@@ -139,12 +139,7 @@ def deliver_one(conn):
         if not row: return False
         try:
             address=recipient(cur,row)
-            domain = address.rsplit("@", 1)[-1].lower().rstrip(".") if address else ""
-            blocked = (
-                domain in {"example.com", "example.org", "example.net", "localhost"}
-                or domain.endswith((".test", ".invalid", ".example", ".localhost"))
-            )
-            if not address or blocked:
+            if not address:
                 cur.execute("UPDATE public.arrow_notification_outbox SET status='SKIPPED' WHERE event_key=%s",(row["event_key"],))
                 return True
             send_smtp(address,*email_content(row["event_type"],row["detail"]))

@@ -8,6 +8,7 @@ import AuditLogs from './pages/AuditLogs'
 import Reminders from './pages/Reminders'
 import Users from './pages/Users'
 import AuthGate from './components/AuthGate'
+import ReminderNotifications from './components/ReminderNotifications'
 import Classifier from './pages/Classifier'
 
 export default function App() {
@@ -15,6 +16,7 @@ export default function App() {
     <BrowserRouter>
       <AuthGate>
         <a className="skip-link" href="#main-content">Skip to content</a>
+        <ReminderNotifications />
         <div className="shell">
           <Sidebar />
           <main id="main-content" tabIndex={-1}>

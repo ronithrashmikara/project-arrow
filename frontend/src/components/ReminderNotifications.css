@@ -1,0 +1,11 @@
+.arrow-reminder-widget{position:fixed;right:clamp(12px,2vw,28px);top:clamp(64px,10vh,96px);z-index:30}
+.arrow-reminder-widget .arrow-bell{display:flex;gap:8px;align-items:center;padding:9px 13px;border-radius:12px;box-shadow:0 8px 24px #0004;background:#12352d;color:#fff;border:1px solid #548271;font-weight:600}
+.arrow-reminder-popup{position:absolute;right:0;top:calc(100% + 9px);width:min(360px,calc(100vw - 32px));max-height:calc(100dvh - 180px);overflow:auto;box-sizing:border-box;background:#0b211a;color:#edf5ef;border:1px solid #487566;border-radius:14px;padding:16px;box-shadow:0 16px 40px #0007}
+.arrow-reminder-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.arrow-reminder-heading button{padding:3px 9px;font-size:1.15rem;line-height:1.2}
+.arrow-reminder-popup p,.arrow-reminder-popup small{font-size:.875rem;line-height:1.45;color:#cae0d4}
+.arrow-reminder-popup ul{list-style:none;padding:0;margin:12px 0}
+.arrow-reminder-popup li{padding:10px 0;border-top:1px solid #315346;overflow-wrap:anywhere}
+.arrow-reminder-popup li small{display:block}
+.arrow-reminder-popup a{color:#7ce4ac}
+@media(max-width:600px){.arrow-reminder-widget{top:auto;bottom:16px}.arrow-reminder-popup{top:auto;bottom:calc(100% + 9px);max-height:70dvh}}

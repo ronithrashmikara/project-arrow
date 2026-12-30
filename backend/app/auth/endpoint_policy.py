@@ -14,6 +14,7 @@ ADMIN_ROUTES = frozenset({
     ("PATCH", "/admin/hotels/{hotel_id}/status"),
     ("PATCH", "/admin/hotels/{hotel_id}/registration-verification"),
     ("GET", "/admin/reminders"), ("GET", "/admin/users"),
+    ("POST", "/auth/login-alert"),
     ("POST", "/admin/users"), ("PATCH", "/admin/users/{role_id}/status"),
     ("GET", "/factors"), ("POST", "/factors"),
     ("GET", "/factors/reference-catalog"), ("GET", "/factors/{factor_id}"),

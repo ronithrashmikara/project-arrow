@@ -227,6 +227,11 @@ function AuthenticatedAdmin({ children }) {
     }
   }, [expiresAt, session?.user?.id, windowRevision])
 
+  const canAlert = current?.profile?.role === 'ADMIN' && current.profile.aal === 'aal2' && Boolean(adminWindow)
+  useEffect(() => {
+    if (canAlert) request('/auth/login-alert', { method: 'POST' }).catch(() => {})
+  }, [canAlert, session?.user?.id])
+
   if (current?.profile?.role === 'ADMIN' && current.profile.aal === 'aal2' && adminWindow) {
     return (
       <div>

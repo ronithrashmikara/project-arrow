@@ -1,7 +1,7 @@
-﻿import { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { DataTable, Panel, RecordDetails, Status } from './AdminUi'
-import { categories, shortlist, preview, biomassPreview } from '../lib/factorPreview'
+import { categories, shortlist, preview, biomassPreview, getBiomassNcv } from '../lib/factorPreview'
 
 const today = () => { const d=new Date(); return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-') }
 function download(data) {
@@ -28,7 +28,7 @@ function Biomass(){
   const [v,setV]=useState({fuel:'',quantity:'',unit:'MJ',ncv:'',ncvSource:'',day:today(),confirmed:false})
   const [result,setResult]=useState(null),[error,setError]=useState('')
   function update(e){const {name,value,checked,type}=e.target;setV(old=>({...old,[name]:type==='checkbox'?checked:value,confirmed:name==='confirmed'?checked:false}));setResult(null);setError('')}
-  function run(e){e.preventDefault();setResult(null);setError('');try{setResult(biomassPreview({...v,confirmed:true}))}catch(err){setError(err.message)}}
+  function run(e){e.preventDefault();setResult(null);setError('');try{setResult(calculateWithReferenceNCV({...v,confirmed:true}))}catch(err){setError(err.message)}}
   return <Panel title="Biomass combustion preview">
     <p>Separate biogenic COâ‚‚ memo. Use a documented fuel class; no automatic conversion from kg without a fuel-specific NCV.</p>
     <form onSubmit={run}>
@@ -37,7 +37,15 @@ function Biomass(){
         <label>Activity value<input name="quantity" inputMode="decimal" value={v.quantity} onChange={update} required /></label>
         <label>Activity unit<select name="unit" value={v.unit} onChange={update}><option>MJ</option><option>kg</option></select></label>
         <label>Reporting date<input type="date" name="day" value={v.day} onChange={update} required /></label>
-        {v.unit==='kg'&&<><label>Net calorific value (MJ/kg)<input name="ncv" value={v.ncv} onChange={update} required /></label><label>NCV source<input name="ncvSource" value={v.ncvSource} maxLength={300} onChange={update} required /></label></>}
+        {v.unit==='kg'&&<><label>
+    Net calorific value (MJ/kg)
+    <input
+        name="ncv"
+        value={getBiomassNcv(v.fuel)?.value || ''}
+        readOnly
+    />
+    <small>IPCC default NCV - demo only</small>
+</label></>}
       </div>
       <button className="primary" >Calculate biomass preview</button>
     </form>
@@ -93,3 +101,14 @@ export default function FactorPreview({ factors }){
 }
 
 
+
+
+function calculateWithReferenceNCV(input) {
+    const reference = getBiomassNcv(input.fuel);
+
+    return biomassPreview({
+        ...input,
+        ncv: reference?.value || '',
+        ncvSource: reference?.source || ''
+    });
+}

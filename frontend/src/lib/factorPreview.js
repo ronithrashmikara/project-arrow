@@ -80,3 +80,20 @@ export function biomassPreview({fuel,quantity,unit,ncv,ncvSource,day,confirmed})
   const [name,scope,memo]=fuels[fuel]
   return {mode:'DEMO_ONLY',status:'REVIEW_ONLY',official:false,persisted:false,fuel:name,reporting_date:day,activity_value:quantity,activity_unit:unit,ncv:unit==='kg'?ncv:null,ncv_source:unit==='kg'?ncvSource:null,energy_MJ:render(energy),scope1_kgCO2e:render(mul(energy,decimal(scope))),biogenic_kgCO2:render(mul(energy,decimal(memo))),scope1_factor_kgCO2e_per_MJ:scope,biogenic_factor_kgCO2_per_MJ:memo,source:'IPCC 2006 Vol 2 Ch 2 Table 2.4; AR6 WGIII Annex II Table 9; GHG Protocol Calculation Tools FAQ',warnings:['International default, not Sri Lanka measured or approved.','Commercial/institutional stationary combustion only, no lifecycle, land use or upstream calculation.','Biogenic CO2 memo must not be added to Scope 1.','Reporting-date applicability not established.']}
 }
+
+
+export function getBiomassNcv(fuel) {
+    const values = {
+        wood: '15.6',
+        charcoal: '29.5',
+        other: '11.6'
+    };
+
+    if (!Object.hasOwn(values, fuel)) return null;
+
+    return {
+        value: values[fuel],
+        source: 'IPCC 2006 Guidelines, Volume 2, Chapter 1, Table 1.2',
+        reference: 'https://www.ipcc-nggip.iges.or.jp/public/2006gl/pdf/2_Volume2/V2_1_Ch1_Introduction.pdf'
+    };
+}

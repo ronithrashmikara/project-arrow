@@ -39,9 +39,19 @@ export function shortlist(rows,{query='',category='',unit='',status='',day=''}) 
   return rows.filter(r=>{
     if(!['APPROVED','DRAFT'].includes(r.status)||status&&status!==r.status) return false
     const rc=categoryKey(r.category)
-    if(cat&&rc!==cat && !(rc==='fuel'&&['diesel','petrol','kerosene','lpg'].includes(cat)))return false
+    const fuelTypes = ['fuel','diesel','petrol','kerosene','lpg']
+if(cat && rc !== cat &&
+   !(cat === 'fuel' && fuelTypes.includes(rc)) &&
+   !(rc === 'fuel' && fuelTypes.includes(cat))) return false
     if(scopes[rc]!==Number(r.scope))return false
-    if(unit&&r.activity_unit!==unit)return false
+    const unitKey = value => {
+    const u = String(value ?? '').trim();
+    if (['l','liter','liters','litre','litres'].includes(u.toLowerCase())) {
+        return 'litre';
+    }
+    return u;
+}
+if(unit && unitKey(r.activity_unit) !== unitKey(unit)) return false
     if(day&&!datesValid(r,day))return false
     const name=normalize(r.factor_name),code=normalize(r.factor_code)
     if(term&&!contains(name,term)&&!contains(code,term))return false

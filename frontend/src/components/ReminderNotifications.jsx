@@ -1,12 +1,22 @@
 import {useEffect,useState} from 'react'
-import {Link} from 'react-router-dom'
+import {Link,useLocation} from 'react-router-dom'
 import {request} from '../lib/api'
 import './ReminderNotifications.css'
 
 export default function ReminderNotifications(){
   const [rows,setRows]=useState([])
   const [seen,setSeen]=useState([])
-  const [open,setOpen]=useState(false)
+  const location=useLocation()
+  const [openLocation,setOpenLocation]=useState(null)
+  const [desktop,setDesktop]=useState(
+    ()=>window.matchMedia('(min-width: 601px)').matches
+  )
+  useEffect(()=>{
+    const media=window.matchMedia('(min-width: 601px)')
+    const update=e=>setDesktop(e.matches)
+    media.addEventListener('change',update)
+    return ()=>media.removeEventListener('change',update)
+  },[])
   const [initial,setInitial]=useState(true)
   useEffect(()=>{
     let active=true
@@ -24,13 +34,14 @@ export default function ReminderNotifications(){
   const identity=row=>[row.id,row.severity,row.due_date??''].join(':')
   const unread=rows.filter(row=>!seen.includes(identity(row)))
   // Initial and newly appearing reminders show a dismissible non-modal notification.
-  const visible=open||(!initial&&unread.length>0)
+  const visible=openLocation===location.key||
+    (desktop&&location.pathname==='/'&&!initial&&unread.length>0)
   function dismiss(){
     setSeen(old=>[...new Set([...old,...rows.map(identity)])])
-    setOpen(false)
+    setOpenLocation(null)
   }
   return <aside className="arrow-reminder-widget" aria-label="Registration notifications">
-    <button type="button" className="arrow-bell" aria-label={`Reminders, ${unread.length} unread`} aria-expanded={visible} onClick={()=>{if(visible)dismiss();else setOpen(true)}}>
+    <button type="button" className="arrow-bell" aria-label={`Reminders, ${unread.length} unread`} aria-expanded={visible} onClick={()=>{if(visible)dismiss();else setOpenLocation(location.key)}}>
       <span aria-hidden="true">🔔</span> {unread.length}
     </button>
     {visible&&<section role="region" aria-label="Registration reminders" className="arrow-reminder-popup">

@@ -25,7 +25,7 @@ test('hotel registration, verification, reminders and audit', async ({ page }) =
   await hotel.getByLabel(`Status for ${name}`).selectOption('APPROVED')
   await expect(hotel.locator('td .status').filter({ hasText: /^APPROVED$/ })).toBeVisible()
 
-  await page.getByRole('link', { name: 'Reminders' }).click()
+  await page.getByRole('link', { name: 'Reminders', exact: true }).click()
   const reminder = page.getByRole('row').filter({ hasText: name })
   await expect(reminder).toContainText('UPCOMING')
   await expect(reminder).toContainText(day)

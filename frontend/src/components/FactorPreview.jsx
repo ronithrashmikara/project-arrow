@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { DataTable, Panel, RecordDetails, Status } from './AdminUi'
+import CsvFactorPreview from './CsvFactorPreview'
 import BiomassCsvCalculator from './BiomassCsvCalculator'
 import { categories, shortlist, preview, biomassPreview, getBiomassNcv } from '../lib/factorPreview'
 
@@ -98,6 +99,7 @@ export default function FactorPreview({ factors }){
       </div>
     </div>
     <div id="arrow-factor-preview" hidden={mode!=='factor'} style={{display:mode==='factor'?undefined:'none'}}>
+    <CsvFactorPreview factors={factors} />
     <Panel title="Find a factor for development preview">
       <Status warning>Not for official reporting</Status>
       <p>Search the accessible factor library. Candidate matches are not approvals; select the correct product, method, unit and source manually.</p>

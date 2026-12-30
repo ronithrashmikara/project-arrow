@@ -1,3 +1,4 @@
+import { parseApprovalCsv, resolveApprovalCsv } from '../lib/csvFactorApproval.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { Panel, ResourceNotice } from './AdminUi'
 import { approveReviewed, fingerprint, reviewSnapshot } from '../lib/bulkFactorApproval.mjs'
@@ -7,6 +8,10 @@ const display = (value) => value == null || value === '' ? 'Not specified' : Str
 const checkboxStyle = { width: '1.1rem', minHeight: 0, height: '1.1rem', accentColor: '#21d995' }
 
 export default function BulkFactorApproval({ resource, request }) {
+  const [csvKeys, setCsvKeys] = useState(null)
+  const [csvName, setCsvName] = useState('')
+  const [csvError, setCsvError] = useState('')
+  const [csvReading, setCsvReading] = useState(false)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
   const [page, setPage] = useState(0)
@@ -26,9 +31,15 @@ export default function BulkFactorApproval({ resource, request }) {
 
   const rows = Array.isArray(resource.data) ? resource.data : []
   const drafts = rows.filter((row) => row.status === 'DRAFT')
+  const csvResult = csvKeys
+    ? resolveApprovalCsv(csvKeys, rows)
+    : null
   const categories = [...new Set(drafts.map((row) => String(row.category || '').trim()).filter(Boolean))].sort()
   const q = query.trim().toLowerCase()
   const filtered = drafts.filter((row) =>
+    (!csvResult ||
+      (!csvResult.issues.length &&
+       csvResult.ids.has(Number(row.id)))) &&
     (!category || String(row.category || '').trim() === category) &&
     [row.factor_code, row.factor_name, row.category, row.source_name, row.source_reference].some((value) => String(value || '').toLowerCase().includes(q))
   )
@@ -40,13 +51,97 @@ export default function BulkFactorApproval({ resource, request }) {
   const stale = selected.size - active.length
   const hidden = active.filter((row) => !matchingIds.has(Number(row.id))).length
   const expected = `APPROVE ${active.length}`
-  const locked = busy || resource.loading || !!resource.error
+  const locked = busy || csvReading || resource.loading || !!resource.error
 
   function changeSelection(next) {
     setSelected(next)
     setConfirmation('')
     setMessage('')
     setFailure('')
+  }
+
+  async function uploadApprovalCsv(event) {
+
+    const file=event.target.files?.[0]
+    event.target.value=''
+
+    if(!file)return
+
+    changeSelection(new Map())
+    setCsvKeys(new Set())
+    setCsvName(file.name)
+    setCsvError('')
+    setQuery('')
+    setCategory('')
+    setPage(0)
+    setCsvReading(true)
+
+    try {
+
+      if(!file.name.toLowerCase().endsWith('.csv'))
+        throw Error('Choose a CSV file')
+
+      if(file.size>2097152)
+        throw Error('CSV exceeds 2 MB')
+
+      const text=new TextDecoder(
+        'utf-8',{fatal:true}
+      ).decode(await file.arrayBuffer())
+
+      setCsvKeys(parseApprovalCsv(text))
+
+    }catch(error){
+
+      setCsvError(error.message)
+
+    }finally{
+
+      setCsvReading(false)
+    }
+  }
+
+  function clearCsv() {
+    setCsvKeys(null)
+    setCsvName('')
+    setCsvError('')
+    setPage(0)
+    changeSelection(new Map())
+  }
+
+  function downloadDraftCsv() {
+
+    if(filtered.length>5000)return
+
+    const lines=['factor_code,version']
+
+    for(const row of filtered) {
+      const code=String(row.factor_code)
+
+      if(/^[\s\uFEFF]*[=+\-@]/.test(code)||
+         /^[\t\r\n]/.test(code)){
+        setCsvError('Unsafe factor code in export')
+        return
+      }
+
+      lines.push(
+        '"'+code.replaceAll('"','""')+'",'+row.version
+      )
+    }
+
+    const url=URL.createObjectURL(
+      new Blob([lines.join('\r\n')+'\r\n'],{
+        type:'text/csv;charset=utf-8'
+      })
+    )
+
+    const link=document.createElement('a')
+    link.href=url
+    link.download='Draft_Factors_Approval.csv'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+
+    setTimeout(()=>URL.revokeObjectURL(url),1000)
   }
 
   function selectRows(items) {
@@ -100,6 +195,78 @@ export default function BulkFactorApproval({ resource, request }) {
     <Panel title="Review draft factors">
       <p>Approve only source, geography, date, unit, scope and boundary combinations you have reviewed for reporting. Approval makes the factor available to the official engine; foreign or synthetic examples are not automatically suitable.</p>
       {resource.error && <ResourceNotice resource={resource} />}
+      <section style={{marginBottom:'20px'}}>
+
+        <h3>CSV factor approval</h3>
+
+        <p>
+          Upload existing factor codes and versions.
+          Review matches before selecting and approving.
+        </p>
+
+        <label>Upload approval CSV
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            disabled={locked}
+            onChange={uploadApprovalCsv}
+          />
+        </label>
+
+        <div className="page-actions">
+
+          <button
+            type="button"
+            disabled={locked || !filtered.length || filtered.length>5000}
+            onClick={downloadDraftCsv}>
+            Download matching draft CSV
+          </button>
+
+          <button
+            type="button"
+            disabled={locked || !csvKeys}
+            onClick={clearCsv}>
+            Clear CSV filter
+          </button>
+
+        </div>
+
+        {csvReading && <p role="status">Reading CSV...</p>}
+
+        {csvError &&
+          <p className="error" role="alert">{csvError}</p>
+        }
+
+        {csvResult && <>
+
+          <p>
+            {csvName} | {csvKeys.size} requested |
+            {' '}{csvResult.ids.size} matching drafts |
+            {' '}{csvResult.approved} already approved
+          </p>
+
+          {csvResult.issues.length>0 &&
+
+            <div role="alert" className="error">
+              <p>
+                CSV approval blocked.
+                Correct {csvResult.issues.length} unmatched,
+                ambiguous or inactive records and upload again.
+              </p>
+
+              <ul>
+                {csvResult.issues.slice(0,10).map(
+                  (issue,i)=><li key={i}>{issue}</li>
+                )}
+              </ul>
+            </div>
+
+          }
+
+        </>}
+
+      </section>
+
       <div className="filters">
         <label>Search factors<input value={query} disabled={locked} onChange={(event) => { setQuery(event.target.value); setPage(0); setConfirmation('') }} /></label>
         <label>Category<select value={category} disabled={locked} onChange={(event) => { setCategory(event.target.value); setPage(0); setConfirmation('') }}>

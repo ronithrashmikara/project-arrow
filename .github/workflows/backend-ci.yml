@@ -74,6 +74,19 @@ jobs:
       - name: Run PostgreSQL integration tests
         working-directory: backend
         run: python -m unittest discover -s tests/integration -v
+      - name: Verify notification migration in isolated database
+        env:
+          NOTIFY_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          # Never use the application database or send real email.
+          test "$ARROW_TEST_DATABASE" = "1"
+          test "$DB_NAME" = "arrow_test_ci"
+          test -n "$NOTIFY_TEST_CONTAINER"
+          docker exec "$NOTIFY_TEST_CONTAINER" createdb -U postgres arrow_test_notifications
+          DB_NAME=arrow_test_notifications python backend/tests/integration/bootstrap_test_db.py
+          docker exec -i "$NOTIFY_TEST_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d arrow_test_notifications -v api_role=arrow_test_api < backend/sql/060_r1_notification_outbox.sql
+          docker exec -i "$NOTIFY_TEST_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d arrow_test_notifications < backend/tests/integration/notification_outbox_ci.sql
+          docker exec "$NOTIFY_TEST_CONTAINER" dropdb -U postgres arrow_test_notifications
       - name: Run isolated shared RLS policy lab
         env:
           RLS_TEST_CONTAINER: ${{ job.services.postgres.id }}

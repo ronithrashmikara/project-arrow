@@ -26,7 +26,22 @@ NON_ACTIVITY = re.compile(r"\b(iphone|ipad|macbook|smartphone|laptop|mobile phon
 AMBIGUOUS_STANDALONE = {"turkey", "chile", "georgia", "jordan", "chad", "guinea", "orange mobile", "apple inc", "gin company", "ale software"}
 # Some standalone labels are genuinely valid foods as well as non-food words.
 # For those labels ask for item context rather than trusting the model.
+# A single discarded food activity is waste treatment, not food purchasing.
+# Full-match only: mixed purchases, utilities and other text still abstain.
+FOOD_WASTE_DISPOSAL = re.compile(
+    r"(?:hotel |kitchen )?food waste (?:sent to |disposed of at |to )landfill"
+)
+
+
+def canonical_activity(description):
+    text = normalized(description)
+    if FOOD_WASTE_DISPOSAL.fullmatch(text):
+        return "waste sent to landfill"
+    return description
+
+
 def activity_evidence(description):
+    description = canonical_activity(description)
     text=normalized(description)
     if not text or NON_ACTIVITY.search(text) or text in AMBIGUOUS_STANDALONE:
         return set(), "No unambiguous emission activity identified. Enter the actual item or activity."
@@ -63,7 +78,7 @@ def guarded_prediction(description, predictor):
     if not cats:
         return {"category":None,"suggested_category":"unknown","confidence":None,"margin":None,
                 "alternatives":[],"guard_reason":reason,"score_status":"NOT_SCORED"}
-    prediction=dict(predictor(description))
+    prediction=dict(predictor(canonical_activity(description)))
     if prediction.get("category") and prediction["category"] not in cats:
         prediction.update(category=None,guard_reason="Model suggestion conflicts with the explicit activity evidence. Review manually.")
     prediction["score_status"]="UNCALIBRATED_MODEL_SCORE" if prediction.get("category") else "REVIEW_REQUIRED"

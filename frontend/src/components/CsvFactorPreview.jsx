@@ -47,6 +47,7 @@ export default function CsvFactorPreview({factors}){
        <option value="">Choose from {r.count} candidates</option>
        {r.candidates.map(f=><option key={f.id} value={f.id}>{f.factor_name} · {f.factor_code} v{f.version} · {f.status}</option>)}
      </select>
+     {r.issue&&<small role="status">{r.issue}</small>}
      {selectedFactor(r,selections)&&<details><summary>Review selected source</summary><p>{selectedFactor(r,selections).factor_unit} · {selectedFactor(r,selections).factor_value} · Scope {selectedFactor(r,selections).scope}</p><p>{selectedFactor(r,selections).source_name}</p><p>{selectedFactor(r,selections).source_reference}</p></details>}
     </>},
     {key:'result',label:'Demo result',render:r=>{const v=resultById.get(r.input.id);return v?.result?<><Status warning>{v.result.status}</Status> <strong>{v.result.result} {v.result.result_unit}</strong></>:v?.error??'—'}},

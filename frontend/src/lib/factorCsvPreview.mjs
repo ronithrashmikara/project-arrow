@@ -1,5 +1,5 @@
 import {parseCsv} from './csvClassifier.mjs'
-import {shortlist,preview} from './factorPreview.js'
+import {shortlist,preview,requiresSeparateFuelReview} from './factorPreview.js'
 export const MAX_FACTOR_ROWS=100, MAX_FACTOR_BYTES=2*1024*1024, MAX_CANDIDATES=30
 export const FACTOR_TEMPLATE='description,activity_value,activity_unit,reporting_date,category,factor_code,factor_version\r\nCoconut,10,kg,,food,,\r\nPineapple,5,kg,,food,,\r\nDiesel for generator,100,MJ,,diesel,IPCC_STATIONARY_DIESEL_AR6,1\r\n'
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
@@ -35,11 +35,15 @@ export function prepareFactorCsv(text){
 export function findFactorCandidates(rows,factors,status=''){
  return rows.map(input=>{
   const initial=input.factor_code?factors.filter(f=>String(f.factor_code)===input.factor_code&&(!input.factor_version||Number(f.version)===Number(input.factor_version))):factors
-  const matches=shortlist(initial,{query:input.factor_code?'':input.description,category:input.category,unit:input.activity_unit,status,day:input.reporting_date})
+  const options={explicitFactorCode:input.factor_code,explicitVersion:input.factor_version}
+  const matches=shortlist(initial,{query:input.factor_code?'':input.description,category:input.category,unit:input.activity_unit,status,day:input.reporting_date,...options})
     .filter(f=>f.activity_unit===input.activity_unit)
   const candidates=matches.slice(0,MAX_CANDIDATES)
   const explicitId=input.factor_code&&input.factor_version&&matches.length===1?String(matches[0].id):''
-  return {input,candidates,count:matches.length,explicitId}
+  const issue=matches.length?'':initial.length===0?'Exact factor code/version not found in the accessible library.':
+    input.factor_code&&initial.some(f=>requiresSeparateFuelReview(f,options))?'Biomass or blended fuel requires separate reporting; use the biomass preview for eligible solid biomass, or an explicit supported reference code/version.':
+    'No eligible factor matches the item, category, exact unit, status and date.'
+  return {input,candidates,count:matches.length,explicitId,issue}
  })
 }
 export function selectedFactor(row, selections){
@@ -50,8 +54,8 @@ export function calculateFactorPreviews(rows,selections){
  return rows.map(row=>{
   const {input}=row
   const factor=selectedFactor(row,selections)
-  if(!factor)return {input,error:'No factor selected. Review and select one compatible candidate.'}
-  try{return {input,result:preview(factor,input.activity_value,input.activity_unit,input.reporting_date,true)}}
+  if(!factor)return {input,error:row.issue||'No factor selected. Review and select one compatible candidate.'}
+  try{return {input,result:preview(factor,input.activity_value,input.activity_unit,input.reporting_date,true,{explicitFactorCode:input.factor_code,explicitVersion:input.factor_version})}}
   catch(e){return {input,error:e.message||'Preview failed'}}
  })
 }

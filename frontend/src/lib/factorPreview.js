@@ -30,7 +30,31 @@ const datesValid=(row,day)=>day && (!row.valid_from||day>=row.valid_from) && (!r
 function validDay(day){
   return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day+'T00:00:00Z')) && new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day
 }
-export function shortlist(rows,{query='',category='',unit='',status='',day=''}) {
+const separateFuel = row => ['fuel','diesel','petrol','kerosene','lpg'].includes(categoryKey(row.category)) &&
+  /\b(charcoal|firewood|fuelwood|biomass|wood|bagasse|rice husk|biodiesel|biogas|biofuel blend)\b/.test(normalize(row.factor_name))
+
+// Only the two imported UK average-diesel-blend aggregate factors may be
+// multiplied in an explicit development CSV reference. Never infer these
+// from a description, calculate a biomass split, or use them officially.
+const blendReferences = {
+  UK26_1_101_1011_8_1: ['litre', '1_101_1011_8_1'],
+  UK26_1_101_1011_15_1: ['kg', '1_101_1011_15_1']
+}
+export function explicitBlendReference(row,{explicitFactorCode='',explicitVersion=''}={}){
+  if(!row || !Object.hasOwn(blendReferences,explicitFactorCode) || row.factor_code!==explicitFactorCode ||
+    String(row.version)!=='1' || String(explicitVersion)!=='1') return false
+  const [unit,sourceId]=blendReferences[explicitFactorCode]
+  return categoryKey(row.category)==='diesel' && Number(row.scope)===1 &&
+    normalize(row.factor_name)==='fuels liquid fuels diesel average biofuel blend' &&
+    row.activity_unit===unit && row.factor_unit==='kgCO2e/'+unit &&
+    row.source_name==='UK DESNZ 2026 v1.2' &&
+    String(row.source_reference??'').includes('ID='+sourceId+';') &&
+    row.valid_from==='2026-01-01' && row.valid_to==='2026-12-31'
+}
+export function requiresSeparateFuelReview(row,options={}){
+  return separateFuel(row) && !explicitBlendReference(row,options)
+}
+export function shortlist(rows,{query='',category='',unit='',status='',day='',explicitFactorCode='',explicitVersion=''}) {
   const q=normalize(query), term=local[q]||q
   if(day&&!validDay(day))return []
   // Literal word or phrase matching; never promote candidates by category alone
@@ -58,23 +82,23 @@ if(unit && unitKey(r.activity_unit) !== unitKey(unit)) return false
     if(cat&&rc==='fuel'&&cat!=='fuel'&&!contains(name,cat)&&!contains(code,cat))return false
     if(rc==='food'&&raw.has(term)&&processed.test(name))return false
     // Charcoal and mixed biomass must use separate memo calculator.
-    if(['fuel','diesel','petrol','kerosene','lpg'].includes(rc)&&/\b(charcoal|firewood|fuelwood|biomass|wood|bagasse|rice husk|biodiesel|biogas|biofuel blend)\b/.test(name))return false
+    if(requiresSeparateFuelReview(r,{explicitFactorCode,explicitVersion}))return false
     return true
   }).sort((a,b)=>{
     const score=r=>!term?0 : normalize(r.factor_name)===term?3:normalize(r.factor_name).startsWith(term+' ')?2:1
     return score(b)-score(a)||String(a.factor_name).localeCompare(String(b.factor_name))||Number(b.version)-Number(a.version)
   })
 }
-export function preview(row,quantity,unit,day,confirmed){
+export function preview(row,quantity,unit,day,confirmed,options={}){
   if(!row||!['DRAFT','APPROVED'].includes(row.status))throw Error('Select a draft or approved factor.')
   if(!confirmed)throw Error('Confirm the source, scope, geography and boundary.')
   if(!validDay(day)||!datesValid(row,day))throw Error('Reporting date is invalid or outside factor validity.')
   if(unit!==row.activity_unit)throw Error('Unit must match selected factor exactly.')
-  if(['fuel','diesel','petrol','kerosene','lpg'].includes(categoryKey(row.category))&&/\b(charcoal|firewood|fuelwood|biomass|wood|bagasse|rice husk|biodiesel|biogas|biofuel blend)\b/.test(normalize(row.factor_name)))throw Error('Biomass or blended fuels need separate gas reporting and review.')
+  if(requiresSeparateFuelReview(row,options))throw Error('Biomass or blended fuels need separate gas reporting and review.')
   const parts=String(row.factor_unit).split('/')
   if(parts.length!==2||parts[1].trim()!==unit||!['kgco2e','tco2e','gco2e','kgco2','tco2','gco2'].includes(parts[0].replace(/₂/g,'2').replace(/\s/g,'').toLowerCase()))throw Error('Unsupported factor unit.')
   const result=render(mul(decimal(quantity),decimal(row.factor_value)))
-  return {mode:'DEMO_ONLY',official:false,persisted:false,status:row.status,factor_code:row.factor_code,factor_name:row.factor_name,version:row.version,category:row.category,scope:row.scope,source_name:row.source_name,source_reference:row.source_reference,valid_from:row.valid_from,valid_to:row.valid_to,reporting_date:day,activity_value:quantity,activity_unit:unit,factor_value:String(row.factor_value),factor_unit:row.factor_unit,result,result_unit:parts[0].trim(),warnings:['Preview only, not an official inventory result.',...(row.status==='DRAFT'?['Draft factor has not been approved.']:[]),...(!row.valid_from||!row.valid_to?['Missing validity bounds; date suitability not established.']:[]),...(!/e$/i.test(parts[0].trim())?['CO2 only, not total CO2e.']:[]),'Review fuel form, geography, source, activity scope and lifecycle boundary.']}
+  return {mode:'DEMO_ONLY',official:false,persisted:false,status:row.status,factor_code:row.factor_code,factor_name:row.factor_name,version:row.version,category:row.category,scope:row.scope,source_name:row.source_name,source_reference:row.source_reference,valid_from:row.valid_from,valid_to:row.valid_to,reporting_date:day,activity_value:quantity,activity_unit:unit,factor_value:String(row.factor_value),factor_unit:row.factor_unit,result,result_unit:parts[0].trim(),warnings:['Preview only, not an official inventory result.',...(explicitBlendReference(row,options)?['UK average biofuel blend: published aggregate factor multiplication only. Biogenic CO2 is not separately calculated; do not use as an official or Sri Lankan inventory result.']:[]),...(row.status==='DRAFT'?['Draft factor has not been approved.']:[]),...(!row.valid_from||!row.valid_to?['Missing validity bounds; date suitability not established.']:[]),...(!/e$/i.test(parts[0].trim())?['CO2 only, not total CO2e.']:[]),'Review fuel form, geography, source, activity scope and lifecycle boundary.']}
 }
 const fuels={charcoal:['Charcoal','0.005673','0.112'],wood:['Wood / firewood / eligible wood waste','0.009192','0.112'],other:['Other primary solid biomass','0.009192','0.1']}
 export function biomassPreview({fuel,quantity,unit,ncv,ncvSource,day,confirmed}){

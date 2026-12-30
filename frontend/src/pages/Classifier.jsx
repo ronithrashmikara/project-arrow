@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { DataTable, PageHeader, Panel, RecordDetails, Status } from '../components/AdminUi'
 import { request } from '../lib/api'
+import CsvBatchClassifier from '../components/CsvBatchClassifier'
 
 const initial = { description: '', activity_value: '', activity_unit: '', reporting_date: '' }
 const pct = (value) => (Number(value) * 100).toFixed(1) + '%'
@@ -64,6 +65,7 @@ export default function Classifier() {
 
   return <>
     <PageHeader title="Smart classifier" description="AI-assisted activity classification and emission factor suggestions." />
+    <CsvBatchClassifier />
     <Panel title="Classify an activity line">
       <p>English-language prototype trained on synthetic examples. Always review the actual activity and factor source; no record is automatically approved or saved.</p>
       <form onSubmit={classify}>

@@ -5,6 +5,7 @@ import CreateForm from '../components/CreateForm'
 import ReferenceFactors from '../components/ReferenceFactors'
 import BulkFactorApproval from '../components/BulkFactorApproval'
 import FactorPreview from '../components/FactorPreview'
+import CsvEmissionCalculator from '../components/CsvEmissionCalculator'
 import { request } from '../lib/api'
 import { useResource } from '../lib/useResource'
 
@@ -131,6 +132,7 @@ function Calculation({ factors }) {
 
   return (
     <>
+      <CsvEmissionCalculator factors={factors} />
       <Panel title="Test a calculation">
         {(codes.length > 0 || factorCode) ? (
           <form onSubmit={calculate}>

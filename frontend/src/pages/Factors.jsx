@@ -1,3 +1,4 @@
+import '../arrow-workbench.css'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ActionLink, DataTable, PageActions, PageHeader, Panel, RecordDetails, ResourceNotice, Status } from '../components/AdminUi'
@@ -222,7 +223,7 @@ function FactorDetails({ factor }) {
   )
 }
 
-export default function Factors() {
+function FactorsContent() {
   const factors = useResource(path)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
@@ -361,5 +362,14 @@ export default function Factors() {
           empty={rows.length ? 'No factors match the filters.' : 'No emission factors have been added.'} />
       </Panel>
     </>
+  )
+}
+
+
+export default function Factors() {
+  return (
+    <div className="arrow-workbench">
+      <FactorsContent />
+    </div>
   )
 }

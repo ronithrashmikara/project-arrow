@@ -1,3 +1,4 @@
+import '../arrow-workbench.css'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { DataTable, PageHeader, Panel, RecordDetails, Status } from '../components/AdminUi'
@@ -7,7 +8,7 @@ import CsvBatchClassifier from '../components/CsvBatchClassifier'
 const initial = { description: '', activity_value: '', activity_unit: '', reporting_date: '' }
 const pct = (value) => (Number(value) * 100).toFixed(1) + '%'
 
-export default function Classifier() {
+function ClassifierContent() {
   const [inputs, setInputs] = useState(initial)
   const [prediction, setPrediction] = useState(null)
   const [chosen, setChosen] = useState('')
@@ -115,4 +116,13 @@ export default function Classifier() {
       </Panel>
     </>}
   </>
+}
+
+
+export default function Classifier() {
+  return (
+    <div className="arrow-workbench">
+      <ClassifierContent />
+    </div>
+  )
 }

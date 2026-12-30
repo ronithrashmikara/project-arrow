@@ -80,11 +80,11 @@ export default function FactorPreview({ factors }){
   const [quantity,setQuantity]=useState(seed.activity_value||'')
   const [selectedId,setSelectedId]=useState('')
   const [page,setPage]=useState(1)
-  const [confirmed,setConfirmed]=useState(false),[result,setResult]=useState(null),[error,setError]=useState('')
+  const [result,setResult]=useState(null),[error,setError]=useState('')
   const matches=useMemo(()=>shortlist(factors,filters),[factors,filters])
   const pages=Math.max(1,Math.ceil(matches.length/40)),currentPage=Math.min(page,pages)
   const selected=matches.find(row=>String(row.id)===selectedId)
-  function clear(){setConfirmed(false);setResult(null);setError('')}
+  function clear(){setResult(null);setError('')}
   function selectFactor(row){setSelectedId(String(row.id));clear();setScrollRequest(old=>old+1)}
   function openBiomass(){setMode('biomass');scrollTo(navigationRef.current)}
   function change(e){const {name,value}=e.target;setFilters(old=>({...old,[name]:value}));setPage(1);setSelectedId('');clear()}

@@ -181,7 +181,7 @@ def main():
         while True:
             run_once()
             if not args.watch: break
-            time.sleep(300)
+            time.sleep(5)
     except KeyboardInterrupt:
         return 0
     except Exception:

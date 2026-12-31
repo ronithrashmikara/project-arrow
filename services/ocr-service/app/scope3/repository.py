@@ -7,9 +7,12 @@ PostgreSQL / Supabase implementation backed by `food_categories`,
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime
+import hashlib
+import json
 import math
-from typing import Collection, Dict, List, Optional, Protocol, Tuple, runtime_checkable
+from typing import Any, Collection, Dict, List, Optional, Protocol, Tuple, runtime_checkable
 import uuid
 
 from app.schemas.scope3 import (
@@ -17,6 +20,7 @@ from app.schemas.scope3 import (
     Scope3Category,
     Scope3EntryCreate,
     Scope3EntryResponse,
+    Scope3EvidenceAttachment,
 )
 from app.scope3.catalog import FOOD_CATEGORIES, FOOD_CATEGORY_BY_ID
 
@@ -27,6 +31,110 @@ class Scope3ValidationError(ValueError):
 
 class Scope3AuthorizationError(PermissionError):
     """Raised when a caller attempts to read or write outside authorized property memberships."""
+
+
+class Scope3IdempotencyConflictError(RuntimeError):
+    """Raised when an operation_id is reused for the same property with a different payload."""
+
+
+@dataclass(frozen=True)
+class _RecordedOperation:
+    """Stored idempotency record pairing a deterministic payload fingerprint with its entry."""
+
+    fingerprint: str
+    entry: Scope3EntryResponse
+
+
+def _normalize_optional_text(value: Optional[str]) -> Optional[str]:
+    """Normalize optional text by collapsing whitespace and lowercasing; blank becomes None."""
+    if value is None:
+        return None
+    normalized = " ".join(value.strip().split()).lower()
+    return normalized or None
+
+
+def _normalize_number(value: Optional[float], *, decimals: int = 4) -> Optional[str]:
+    """Normalize numeric values so 10, 10.0, and 10.0000 produce identical canonical strings."""
+    if value is None:
+        return None
+    rounded = round(float(value), decimals)
+    if rounded == 0:
+        return "0"
+    formatted = f"{rounded:.{decimals}f}".rstrip("0").rstrip(".")
+    return formatted or "0"
+
+
+def _normalize_evidence(
+    evidence: Optional[Scope3EvidenceAttachment],
+) -> Optional[Dict[str, Any]]:
+    """Normalize evidence identity fields (excluding server-default uploaded_at timestamps)."""
+    if evidence is None:
+        return None
+    cleaned_url = evidence.file_url.strip() if evidence.file_url is not None else None
+    return {
+        "file_hash": _normalize_optional_text(evidence.file_hash),
+        "file_name": _normalize_optional_text(evidence.file_name),
+        "file_size_bytes": (
+            int(evidence.file_size_bytes) if evidence.file_size_bytes is not None else None
+        ),
+        "file_url": cleaned_url or None,
+        "mime_type": _normalize_optional_text(evidence.mime_type),
+        "uploaded_by": _normalize_optional_text(evidence.uploaded_by),
+    }
+
+
+def _compute_payload_fingerprint(payload: Scope3EntryCreate) -> str:
+    """Compute a deterministic SHA-256 fingerprint for a normalized Scope 3 create payload."""
+    canonical: Dict[str, Any] = {
+        "category": payload.category.value.lower(),
+        "contractor_name": _normalize_optional_text(payload.contractor_name),
+        "cost_lkr": _normalize_number(payload.cost_lkr, decimals=2),
+        "disposal_route": (
+            payload.disposal_route.value.lower()
+            if payload.disposal_route is not None
+            else None
+        ),
+        "distance_km": _normalize_number(payload.distance_km, decimals=4),
+        "evidence": _normalize_evidence(payload.evidence),
+        "food_category_id": (
+            int(payload.food_category_id) if payload.food_category_id is not None else None
+        ),
+        "linen_weight_kg": _normalize_number(payload.linen_weight_kg, decimals=4),
+        "notes": _normalize_optional_text(payload.notes),
+        "passenger_count": (
+            int(payload.passenger_count) if payload.passenger_count is not None else None
+        ),
+        "period": payload.period.isoformat(),
+        "property_id": payload.property_id.strip() if payload.property_id else None,
+        "quantity_kg": _normalize_number(payload.quantity_kg, decimals=4),
+        "recorded_by": _normalize_optional_text(payload.recorded_by),
+        "submission_id": _normalize_optional_text(payload.submission_id),
+        "supplier": _normalize_optional_text(payload.supplier),
+        "transport_type": (
+            payload.transport_type.value.lower()
+            if payload.transport_type is not None
+            else None
+        ),
+        "vehicle_fuel": (
+            payload.vehicle_fuel.value.lower()
+            if payload.vehicle_fuel is not None
+            else None
+        ),
+        "vendor_name": _normalize_optional_text(payload.vendor_name),
+        "waste_stream": (
+            payload.waste_stream.value.lower()
+            if payload.waste_stream is not None
+            else None
+        ),
+        "weight_kg": _normalize_number(payload.weight_kg, decimals=4),
+    }
+    serialized = json.dumps(
+        canonical,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
 @runtime_checkable
@@ -54,7 +162,7 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
 
     def __init__(self) -> None:
         self._entries: List[Scope3EntryResponse] = []
-        self._operation_index: Dict[Tuple[str, str], Scope3EntryResponse] = {}
+        self._operation_index: Dict[Tuple[str, str], _RecordedOperation] = {}
 
     def list_food_categories(self) -> List[FoodCategoryItem]:
         return list(FOOD_CATEGORIES)
@@ -109,13 +217,22 @@ class InMemoryScope3Repository(Scope3RepositoryProtocol):
         else:
             raise Scope3ValidationError(f"Unsupported Scope 3 category: {scoped_payload.category}")
 
-        # Enforce idempotency per (authorized property_id, operation_id)
+        # Enforce idempotency per (authorized property_id, operation_id) with payload verification
         if cleaned_operation_id is not None:
             op_key = (effective_property_id, cleaned_operation_id)
+            payload_fingerprint = _compute_payload_fingerprint(scoped_payload)
             existing = self._operation_index.get(op_key)
             if existing is not None:
-                return existing
-            self._operation_index[op_key] = entry
+                if existing.fingerprint == payload_fingerprint:
+                    return existing.entry
+                raise Scope3IdempotencyConflictError(
+                    f"Idempotency conflict for operation_id '{cleaned_operation_id}': "
+                    "a different payload was already recorded with this key."
+                )
+            self._operation_index[op_key] = _RecordedOperation(
+                fingerprint=payload_fingerprint,
+                entry=entry,
+            )
 
         self._entries.append(entry)
         return entry

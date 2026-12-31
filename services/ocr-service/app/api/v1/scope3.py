@@ -19,6 +19,7 @@ from app.schemas.scope3 import (
 )
 from app.scope3.repository import (
     Scope3AuthorizationError,
+    Scope3IdempotencyConflictError,
     Scope3RepositoryProtocol,
     Scope3ValidationError,
     scope3_store,
@@ -294,6 +295,11 @@ async def create_scope3_entry(
     except Scope3AuthorizationError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except Scope3IdempotencyConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
     except Scope3ValidationError as exc:

@@ -11,7 +11,11 @@ from app.api.v1.scope3 import (
 )
 from app.main import app
 from app.schemas.scope3 import Scope3Category, Scope3EntryCreate
-from app.scope3.repository import InMemoryScope3Repository, Scope3ValidationError
+from app.scope3.repository import (
+    InMemoryScope3Repository,
+    Scope3IdempotencyConflictError,
+    Scope3ValidationError,
+)
 
 
 def _make_auth(
@@ -672,5 +676,110 @@ def test_scope3_operation_id_idempotency_intentional_duplicates_and_property_iso
             ).status_code
             == 422
         )
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_scope3_idempotency_conflict_rejects_mismatched_payload_with_409():
+    """Reusing an operation_id with a different payload must fail with 409 without mutating stored data."""
+    repo = InMemoryScope3Repository()
+    auth = _make_auth("usr-hotel-a", "representative", ["prop-hotel-a"])
+
+    app.dependency_overrides[get_scope3_repository] = lambda: repo
+    app.dependency_overrides[get_scope3_auth_context] = lambda: auth
+    client = TestClient(app)
+
+    base_payload = {
+        "property_id": "prop-hotel-a",
+        "category": "laundry",
+        "period": "2026-10-01",
+        "linen_weight_kg": 10,
+        "vendor_name": "Southern Linen Care",
+    }
+
+    try:
+        # 1. Initial 10 kg submission with operation key -> 201 Created
+        r_first = client.post(
+            "/api/v1/scope3/entries",
+            headers={"Idempotency-Key": "op-conflict-001"},
+            json={**base_payload, "operation_id": "op-conflict-001"},
+        )
+        assert r_first.status_code == 201, r_first.text
+        first_entry = r_first.json()
+        assert first_entry["quantity"] == 10.0
+
+        # 2. Retry with the SAME key and equivalent normalized 10 kg payload
+        #    (different number formatting 10.0, whitespace/casing, explicit null optional field) -> existing entry, 10 kg total
+        r_retry = client.post(
+            "/api/v1/scope3/entries",
+            headers={"Idempotency-Key": "op-conflict-001"},
+            json={
+                "vendor_name": "  southern   linen care  ",
+                "linen_weight_kg": 10.0,
+                "notes": "   ",
+                "submission_id": None,
+                "period": "2026-10-01",
+                "category": "laundry",
+                "property_id": "prop-hotel-a",
+                "operation_id": "op-conflict-001",
+            },
+        )
+        assert r_retry.status_code == 201, r_retry.text
+        assert r_retry.json()["id"] == first_entry["id"]
+
+        rows_after_retry = client.get("/api/v1/scope3/entries").json()
+        assert len(rows_after_retry) == 1
+        assert sum(r["quantity"] for r in rows_after_retry) == 10.0
+
+        # 3. Same key with DIFFERENT payload (20 kg) -> HTTP 409 Conflict; stored entry & total remain strictly 10 kg
+        r_conflict = client.post(
+            "/api/v1/scope3/entries",
+            headers={"Idempotency-Key": "op-conflict-001"},
+            json={
+                **base_payload,
+                "linen_weight_kg": 20,
+                "operation_id": "op-conflict-001",
+            },
+        )
+        assert r_conflict.status_code == 409, r_conflict.text
+        assert "idempotency conflict" in r_conflict.json()["detail"].lower()
+
+        # Verify repository raises Scope3IdempotencyConflictError directly too
+        with pytest.raises(Scope3IdempotencyConflictError):
+            repo.create_entry(
+                Scope3EntryCreate(
+                    property_id="prop-hotel-a",
+                    operation_id="op-conflict-001",
+                    category=Scope3Category.LAUNDRY,
+                    period=date(2026, 10, 1),
+                    linen_weight_kg=20.0,
+                    vendor_name="Southern Linen Care",
+                ),
+                authorized_property_id="prop-hotel-a",
+            )
+
+        rows_after_conflict = client.get("/api/v1/scope3/entries").json()
+        assert len(rows_after_conflict) == 1
+        assert rows_after_conflict[0]["id"] == first_entry["id"]
+        assert rows_after_conflict[0]["quantity"] == 10.0
+        assert sum(r["quantity"] for r in rows_after_conflict) == 10.0
+
+        # 4. Different key with 20 kg -> succeeds normally and updates total to 30 kg
+        r_distinct = client.post(
+            "/api/v1/scope3/entries",
+            headers={"Idempotency-Key": "op-conflict-002"},
+            json={
+                **base_payload,
+                "linen_weight_kg": 20,
+                "operation_id": "op-conflict-002",
+            },
+        )
+        assert r_distinct.status_code == 201, r_distinct.text
+        assert r_distinct.json()["id"] != first_entry["id"]
+        assert r_distinct.json()["quantity"] == 20.0
+
+        rows_after_distinct = client.get("/api/v1/scope3/entries").json()
+        assert len(rows_after_distinct) == 2
+        assert sum(r["quantity"] for r in rows_after_distinct) == 30.0
     finally:
         app.dependency_overrides.clear()

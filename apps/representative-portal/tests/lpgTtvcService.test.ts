@@ -640,4 +640,120 @@ describe('lpgTtvcService — HTTP errors, ack-based sync, per-property cache, qu
     assert.equal(countPendingTtvcImports('prop-hotel-a'), 0);
     assert.equal(getLedgerEntries().length, 2);
   });
+
+  // -------------------------------------------------------------------------
+  // PR #13 Review Fix: Stable operation_id / Idempotency-Key Across Retry & Reload
+  // -------------------------------------------------------------------------
+
+  it('preserves the exact same operation_id and Idempotency-Key across lost-response replay and generates a new ID for a fresh intentional submit', async () => {
+    const serverEntries = new Map<string, LpgEntry>();
+    const recordedRequests: Array<{ bodyOpId: string | undefined; headerKey: string | null }> = [];
+    let attemptCount = 0;
+
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      attemptCount += 1;
+      const body = JSON.parse(String(init?.body || '{}')) as LpgEntryCreateInput;
+      const headerKey = new Headers(init?.headers).get('Idempotency-Key');
+      recordedRequests.push({ bodyOpId: body.operation_id ?? undefined, headerKey });
+
+      const opId = body.operation_id || headerKey || `fallback-${attemptCount}`;
+      const opKey = `${body.property_id}::${opId}`;
+      let stored = serverEntries.get(opKey);
+      if (!stored) {
+        stored = {
+          id: `srv-lpg-${serverEntries.size + 1}`,
+          operation_id: opId,
+          property_id: body.property_id,
+          period: body.period,
+          cylinder_size_kg: body.cylinder_size_kg,
+          cylinder_count: body.cylinder_count,
+          total_weight_kg: body.cylinder_size_kg * body.cylinder_count,
+          unit: 'kg',
+          supplier: body.supplier ?? null,
+          cost_lkr: body.cost_lkr ?? null,
+          recorded_by: body.recorded_by ?? null,
+          created_at: '2026-10-25T10:00:00.000Z',
+          sync_status: 'synced',
+        };
+        serverEntries.set(opKey, stored);
+      }
+
+      // Attempt 1 simulates a lost response AFTER server commit (network drops before client reads 201)
+      if (attemptCount === 1) {
+        throw new TypeError('Failed to fetch (connection reset after commit)');
+      }
+
+      return jsonResponse(201, stored);
+    }) as typeof fetch;
+
+    // 1. First intentional LPG purchase (4 x 37.5 kg = 150 kg): initial POST drops after server commits
+    const queuedAfterDrop = await createLpgEntry({
+      input: makeLpgInput('prop-hotel-a'),
+      isOnline: true,
+    });
+    assert.equal(queuedAfterDrop.sync_status, 'pending');
+    assert.ok(queuedAfterDrop.operation_id && queuedAfterDrop.operation_id.length > 0);
+    assert.equal(recordedRequests.length, 1);
+    assert.equal(recordedRequests[0].bodyOpId, queuedAfterDrop.operation_id);
+    assert.equal(recordedRequests[0].headerKey, queuedAfterDrop.operation_id);
+
+    // Confirm operation_id survives persisted localStorage reload
+    const reloadedPending = readLpgStore().byProperty['prop-hotel-a'] ?? [];
+    assert.equal(reloadedPending.length, 1);
+    assert.equal(reloadedPending[0].operation_id, queuedAfterDrop.operation_id);
+
+    // 2. Offline replay sends the EXACT SAME operation_id & Idempotency-Key -> deduplicated on server (150 kg total)
+    const syncResult = await syncPendingLpgEntries({ propertyId: 'prop-hotel-a', isOnline: true });
+    assert.equal(syncResult.attempted, 1);
+    assert.equal(syncResult.synced, 1);
+    assert.equal(syncResult.failed, 0);
+    assert.equal(recordedRequests.length, 2);
+    assert.equal(recordedRequests[1].bodyOpId, queuedAfterDrop.operation_id);
+    assert.equal(recordedRequests[1].headerKey, queuedAfterDrop.operation_id);
+
+    assert.equal(serverEntries.size, 1);
+    const localAfterReplay = readLpgStore().byProperty['prop-hotel-a'] ?? [];
+    assert.equal(localAfterReplay.length, 1);
+    assert.equal(localAfterReplay[0].id, 'srv-lpg-1');
+    assert.equal(localAfterReplay[0].sync_status, 'synced');
+    assert.equal(localAfterReplay[0].total_weight_kg, 150);
+    assert.equal(getLedgerEntries().length, 1);
+
+    // 3. Fresh intentional identical LPG purchase -> MUST generate a NEW distinct operation_id (300 kg total)
+    const secondIntentional = await createLpgEntry({
+      input: makeLpgInput('prop-hotel-a'),
+      isOnline: true,
+    });
+    assert.equal(secondIntentional.sync_status, 'synced');
+    assert.ok(secondIntentional.operation_id && secondIntentional.operation_id.length > 0);
+    assert.notEqual(secondIntentional.operation_id, queuedAfterDrop.operation_id);
+    assert.notEqual(secondIntentional.id, 'srv-lpg-1');
+    assert.equal(recordedRequests.length, 3);
+    assert.equal(recordedRequests[2].bodyOpId, secondIntentional.operation_id);
+    assert.equal(recordedRequests[2].headerKey, secondIntentional.operation_id);
+
+    assert.equal(serverEntries.size, 2);
+    const localAfterSecond = readLpgStore().byProperty['prop-hotel-a'] ?? [];
+    assert.equal(localAfterSecond.length, 2);
+    assert.equal(
+      localAfterSecond.reduce((sum, item) => sum + item.total_weight_kg, 0),
+      300,
+    );
+    assert.equal(getLedgerEntries().length, 2);
+  });
+
+  it('rejects HTTP 409 idempotency conflict cleanly without local fallback or ledger mutation', async () => {
+    globalThis.fetch = (async () =>
+      jsonResponse(409, {
+        detail: 'Idempotency conflict for operation_id op-1: a different LPG payload was already recorded.',
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => createLpgEntry({ input: makeLpgInput('prop-hotel-a'), isOnline: true }),
+      (err: unknown) => err instanceof LpgTtvcHttpError && err.status === 409,
+    );
+
+    assert.deepEqual(readLpgStore().byProperty, {});
+    assert.equal(getLedgerEntries().length, 0);
+  });
 });

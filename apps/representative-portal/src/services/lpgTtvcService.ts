@@ -189,6 +189,12 @@ function buildHttpError(status: number, detail: string): LpgTtvcHttpError {
       detail || 'Access denied: you do not have permission for this property.',
     );
   }
+  if (status === 409) {
+    return new LpgTtvcHttpError(
+      409,
+      detail || 'Idempotency conflict: a different LPG entry was already recorded with this operation key.',
+    );
+  }
   if (status === 422) {
     return new LpgTtvcHttpError(
       422,
@@ -272,31 +278,45 @@ export function reconcileLpgEntries(
 ): LpgEntry[] {
   const byId = new Map<string, LpgEntry>();
   const localById = new Map<string, LpgEntry>();
+  const localByOperationId = new Map<string, LpgEntry>();
   for (const local of localEntries) {
     localById.set(local.id, local);
+    const localOpId = local.operation_id ?? local.client_id;
+    if (localOpId) {
+      localByOperationId.set(localOpId, local);
+    }
   }
 
   const syncedClientIds = new Set<string>();
+  const syncedOperationIds = new Set<string>();
 
   for (const remote of remoteEntries) {
-    const existingLocal = localById.get(remote.id);
+    const existingLocal =
+      localById.get(remote.id) ??
+      (remote.operation_id ? localByOperationId.get(remote.operation_id) : undefined);
     const merged: LpgEntry = {
       ...remote,
-      client_id: remote.client_id ?? existingLocal?.client_id ?? undefined,
+      client_id: remote.client_id ?? existingLocal?.client_id ?? remote.operation_id ?? undefined,
+      operation_id: remote.operation_id ?? existingLocal?.operation_id ?? undefined,
       sync_status: 'synced',
     };
     byId.set(remote.id, merged);
     if (merged.client_id) {
       syncedClientIds.add(merged.client_id);
     }
+    if (merged.operation_id) {
+      syncedOperationIds.add(merged.operation_id);
+    }
   }
 
   for (const local of localEntries) {
     const localClientId = local.client_id ?? local.id;
+    const localOpId = local.operation_id ?? local.client_id ?? local.id;
     if (
       isPendingStatus(local.sync_status) &&
       !byId.has(local.id) &&
-      !syncedClientIds.has(localClientId)
+      !syncedClientIds.has(localClientId) &&
+      !syncedOperationIds.has(localOpId)
     ) {
       byId.set(local.id, local);
     }
@@ -414,6 +434,13 @@ export async function createLpgEntry(params: {
 
   validateLpgInput(input);
 
+  // Generate a stable operation_id BEFORE the first POST attempt so lost-response retries are idempotent
+  const operationId = input.operation_id?.trim() || generateUniqueId('lpg-op');
+  const requestPayload: LpgEntryCreateInput = {
+    ...input,
+    operation_id: operationId,
+  };
+
   let saved: LpgEntry | null = null;
   let serverAcknowledged = false;
 
@@ -421,12 +448,20 @@ export async function createLpgEntry(params: {
     try {
       const res = await fetchWithTimeout(`${API_BASE_URL}/lpg/entries`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': operationId,
+        },
+        body: JSON.stringify(requestPayload),
       });
       if (res.ok) {
         const remote: LpgEntry = await res.json();
-        saved = { ...remote, sync_status: 'synced' };
+        saved = {
+          ...remote,
+          client_id: operationId,
+          operation_id: remote.operation_id ?? operationId,
+          sync_status: 'synced',
+        };
         serverAcknowledged = true;
       } else {
         const detail = await extractHttpErrorDetail(res, '');
@@ -436,30 +471,31 @@ export async function createLpgEntry(params: {
       if (!isNetworkOrTransportError(err)) {
         throw err;
       }
-      // Genuine network/transport failure -> fall through to pending local entry
+      // Genuine network/transport failure -> fall through to pending local entry with the SAME operationId
     }
   }
 
   if (!saved) {
-    const sizeKg = Math.round(input.cylinder_size_kg * 10000) / 10000;
-    const totalWeightKg = Math.round(sizeKg * input.cylinder_count * 10000) / 10000;
-    const localId = generateUniqueId('lpg');
+    const sizeKg = Math.round(requestPayload.cylinder_size_kg * 10000) / 10000;
+    const totalWeightKg = Math.round(sizeKg * requestPayload.cylinder_count * 10000) / 10000;
     saved = {
-      id: localId,
-      client_id: localId,
-      property_id: input.property_id,
-      submission_id: input.submission_id ?? null,
-      period: input.period,
+      id: operationId,
+      client_id: operationId,
+      operation_id: operationId,
+      property_id: requestPayload.property_id,
+      submission_id: requestPayload.submission_id ?? null,
+      period: requestPayload.period,
       cylinder_size_kg: sizeKg,
-      cylinder_count: input.cylinder_count,
+      cylinder_count: requestPayload.cylinder_count,
       total_weight_kg: totalWeightKg,
       unit: 'kg',
-      supplier: input.supplier?.trim() || null,
-      cost_lkr: input.cost_lkr != null ? Math.round(input.cost_lkr * 100) / 100 : null,
-      invoice_ref: input.invoice_ref?.trim() || null,
-      notes: input.notes?.trim() || null,
-      recorded_by: input.recorded_by?.trim() || 'Hotel Sustainability Rep',
-      evidence: input.evidence ?? null,
+      supplier: requestPayload.supplier?.trim() || null,
+      cost_lkr:
+        requestPayload.cost_lkr != null ? Math.round(requestPayload.cost_lkr * 100) / 100 : null,
+      invoice_ref: requestPayload.invoice_ref?.trim() || null,
+      notes: requestPayload.notes?.trim() || null,
+      recorded_by: requestPayload.recorded_by?.trim() || 'Hotel Sustainability Rep',
+      evidence: requestPayload.evidence ?? null,
       created_at: new Date().toISOString(),
       sync_status: 'pending',
     };
@@ -542,6 +578,7 @@ export async function createLpgEntry(params: {
 export function toLpgCreateInputFromPendingEntry(entry: LpgEntry): LpgEntryCreateInput {
   return {
     property_id: entry.property_id,
+    operation_id: entry.operation_id ?? entry.client_id ?? entry.id,
     submission_id: entry.submission_id ?? null,
     period: entry.period,
     cylinder_size_kg: entry.cylinder_size_kg,
@@ -630,13 +667,17 @@ export async function syncPendingLpgEntries(
     const errors: LpgSyncErrorItem[] = [];
 
     for (const pendingEntry of pendingQueue) {
+      const operationId = pendingEntry.operation_id ?? pendingEntry.client_id ?? pendingEntry.id;
       const payload = toLpgCreateInputFromPendingEntry(pendingEntry);
 
       let remote: LpgEntry;
       try {
         const res = await fetchWithTimeout(`${API_BASE_URL}/lpg/entries`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': operationId,
+          },
           body: JSON.stringify(payload),
         });
 
@@ -671,6 +712,7 @@ export async function syncPendingLpgEntries(
       const confirmedEntry: LpgEntry = {
         ...remote,
         client_id: clientId,
+        operation_id: remote.operation_id ?? operationId,
         sync_status: 'synced',
       };
 
@@ -684,7 +726,8 @@ export async function syncPendingLpgEntries(
         (e) =>
           e.id !== pendingEntry.id &&
           e.id !== confirmedEntry.id &&
-          (e.client_id ?? e.id) !== clientId,
+          (e.client_id ?? e.id) !== clientId &&
+          (e.operation_id == null || e.operation_id !== confirmedEntry.operation_id),
       );
       const nextPropList = sortLpgNewestFirst([confirmedEntry, ...deduplicated]);
 

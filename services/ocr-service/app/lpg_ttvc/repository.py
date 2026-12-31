@@ -7,15 +7,20 @@ PostgreSQL / Supabase repository backed by `energy_entries`, `evidence`, and
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
+import hashlib
+import json
 import math
 import re
-from typing import Collection, Dict, List, Optional, Protocol, Set, Tuple, Union, runtime_checkable
+import threading
+from typing import Any, Collection, Dict, List, Optional, Protocol, Set, Tuple, Union, runtime_checkable
 import uuid
 
 from app.schemas.lpg_ttvc import (
     LpgEntryCreate,
     LpgEntryResponse,
+    LpgEvidenceAttachment,
     TtvcImportRequest,
     TtvcImportResponse,
     TtvcRawRow,
@@ -32,6 +37,88 @@ class LpgTtvcValidationError(ValueError):
 
 class LpgTtvcAuthorizationError(PermissionError):
     """Raised when a caller attempts to access or modify an unauthorized property."""
+
+
+class LpgTtvcIdempotencyConflictError(RuntimeError):
+    """Raised when an LPG operation_id is reused for the same property with a different payload."""
+
+
+@dataclass(frozen=True)
+class _RecordedLpgOperation:
+    """Stored LPG idempotency record pairing a deterministic payload fingerprint with its entry."""
+
+    fingerprint: str
+    entry: LpgEntryResponse
+
+
+def _normalize_optional_text(value: Optional[str]) -> Optional[str]:
+    """Normalize optional text by collapsing whitespace and lowercasing; blank becomes None."""
+    if value is None:
+        return None
+    normalized = " ".join(value.strip().split()).lower()
+    return normalized or None
+
+
+def _normalize_number(value: Optional[float], *, decimals: int = 4) -> Optional[str]:
+    """Normalize finite numbers so 12.5, 12.50, and 12.5000 produce identical canonical strings."""
+    if value is None:
+        return None
+    rounded = round(float(value), decimals)
+    if rounded == 0:
+        return "0"
+    formatted = f"{rounded:.{decimals}f}".rstrip("0").rstrip(".")
+    return formatted or "0"
+
+
+def _normalize_lpg_evidence(
+    evidence: Optional[LpgEvidenceAttachment],
+) -> Optional[Dict[str, Any]]:
+    """Normalize evidence identity fields (excluding server-default uploaded_at timestamps)."""
+    if evidence is None:
+        return None
+    cleaned_url = evidence.file_url.strip() if evidence.file_url is not None else None
+    return {
+        "file_hash": _normalize_optional_text(evidence.file_hash),
+        "file_name": _normalize_optional_text(evidence.file_name),
+        "file_size_bytes": (
+            int(evidence.file_size_bytes) if evidence.file_size_bytes is not None else None
+        ),
+        "file_url": cleaned_url or None,
+        "mime_type": _normalize_optional_text(evidence.mime_type),
+        "uploaded_by": _normalize_optional_text(evidence.uploaded_by),
+    }
+
+
+def _compute_lpg_payload_fingerprint(
+    payload: LpgEntryCreate,
+    effective_property_id: str,
+) -> str:
+    """Compute a deterministic SHA-256 fingerprint for a normalized LPG create payload."""
+    recorded_by_effective = (
+        payload.recorded_by.strip()
+        if payload.recorded_by and payload.recorded_by.strip()
+        else "Representative"
+    )
+    canonical: Dict[str, Any] = {
+        "cost_lkr": _normalize_number(payload.cost_lkr, decimals=2),
+        "cylinder_count": int(payload.cylinder_count),
+        "cylinder_size_kg": _normalize_number(payload.cylinder_size_kg, decimals=4),
+        "evidence": _normalize_lpg_evidence(payload.evidence),
+        "invoice_ref": _normalize_optional_text(payload.invoice_ref),
+        "notes": _normalize_optional_text(payload.notes),
+        "period": payload.period.isoformat(),
+        "property_id": effective_property_id,
+        "recorded_by": _normalize_optional_text(recorded_by_effective),
+        "submission_id": _normalize_optional_text(payload.submission_id),
+        "supplier": _normalize_optional_text(payload.supplier),
+    }
+    serialized = json.dumps(
+        canonical,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
 MONTH_NAME_TO_NUM: Dict[str, int] = {
@@ -198,7 +285,9 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
     """Process-local repository for LPG cylinder refills and TTVC workbook imports."""
 
     def __init__(self) -> None:
+        self._lpg_lock = threading.Lock()
         self._lpg_entries: List[LpgEntryResponse] = []
+        self._lpg_operation_index: Dict[Tuple[str, str], _RecordedLpgOperation] = {}
         self._imported_ttvc_rows: List[Tuple[str, TtvcValidatedRow]] = []
         self._imported_fingerprints: Set[Tuple[str, str, str, str, float]] = set()
         self._import_jobs: List[TtvcImportResponse] = []
@@ -238,6 +327,15 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
         effective_property_id = self._resolve_property_id(
             payload.property_id, authorized_property_id
         )
+
+        cleaned_operation_id: Optional[str] = None
+        if payload.operation_id is not None:
+            cleaned_operation_id = payload.operation_id.strip()
+            if not cleaned_operation_id:
+                raise LpgTtvcValidationError("operation_id cannot be blank.")
+            if len(cleaned_operation_id) > 128:
+                raise LpgTtvcValidationError("operation_id exceeds maximum length of 128 characters.")
+
         if not math.isfinite(payload.cylinder_size_kg) or payload.cylinder_size_kg <= 0:
             raise LpgTtvcValidationError("cylinder_size_kg must be greater than zero.")
         if payload.cylinder_size_kg > 5000:
@@ -250,10 +348,16 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
 
         size_kg = round(float(payload.cylinder_size_kg), 4)
         total_weight_kg = round(size_kg * int(payload.cylinder_count), 4)
+        recorded_by = (
+            payload.recorded_by.strip()
+            if payload.recorded_by and payload.recorded_by.strip()
+            else "Representative"
+        )
 
         entry = LpgEntryResponse(
             id=str(uuid.uuid4()),
             property_id=effective_property_id,
+            operation_id=cleaned_operation_id,
             submission_id=payload.submission_id,
             period=payload.period,
             cylinder_size_kg=size_kg,
@@ -264,12 +368,33 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
             cost_lkr=round(float(payload.cost_lkr), 2) if payload.cost_lkr is not None else None,
             invoice_ref=payload.invoice_ref.strip() if payload.invoice_ref else None,
             notes=payload.notes.strip() if payload.notes else None,
-            recorded_by=payload.recorded_by.strip() if payload.recorded_by else "Representative",
+            recorded_by=recorded_by,
             evidence=payload.evidence,
             created_at=datetime.utcnow(),
         )
-        self._lpg_entries.append(entry)
-        return entry
+
+        # Atomic per-(authorized property_id, operation_id) deduplication with payload verification
+        with self._lpg_lock:
+            if cleaned_operation_id is not None:
+                op_key = (effective_property_id, cleaned_operation_id)
+                payload_fingerprint = _compute_lpg_payload_fingerprint(
+                    payload, effective_property_id
+                )
+                existing = self._lpg_operation_index.get(op_key)
+                if existing is not None:
+                    if existing.fingerprint == payload_fingerprint:
+                        return existing.entry
+                    raise LpgTtvcIdempotencyConflictError(
+                        f"Idempotency conflict for operation_id '{cleaned_operation_id}': "
+                        "a different LPG payload was already recorded with this key."
+                    )
+                self._lpg_operation_index[op_key] = _RecordedLpgOperation(
+                    fingerprint=payload_fingerprint,
+                    entry=entry,
+                )
+
+            self._lpg_entries.append(entry)
+            return entry
 
     def list_lpg_entries(
         self,
@@ -277,7 +402,8 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
         allowed_property_ids: Optional[Collection[str]] = None,
         period: Optional[str] = None,
     ) -> List[LpgEntryResponse]:
-        items = list(self._lpg_entries)
+        with self._lpg_lock:
+            items = list(self._lpg_entries)
         cleaned_property_id = property_id.strip() if property_id is not None else None
         if property_id is not None and not cleaned_property_id:
             raise LpgTtvcValidationError("property_id filter cannot be blank.")
@@ -412,7 +538,9 @@ class InMemoryLpgTtvcRepository(LpgTtvcRepositoryProtocol):
         return job
 
     def clear(self) -> None:
-        self._lpg_entries.clear()
+        with self._lpg_lock:
+            self._lpg_entries.clear()
+            self._lpg_operation_index.clear()
         self._imported_ttvc_rows.clear()
         self._imported_fingerprints.clear()
         self._import_jobs.clear()

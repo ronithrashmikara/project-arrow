@@ -13,6 +13,7 @@ from app.api.v1.lpg_ttvc import (
 )
 from app.lpg_ttvc.repository import (
     InMemoryLpgTtvcRepository,
+    LpgTtvcIdempotencyConflictError,
     LpgTtvcValidationError,
     normalize_period_string,
 )
@@ -716,5 +717,177 @@ def test_lpg_ttvc_edge_cases_return_403_or_422_never_500():
                 ),
                 authorized_property_id="prop-hotel-a",
             )
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_lpg_idempotent_creation_conflict_409_intentional_duplicate_and_property_isolation():
+    """Verify atomic per-(property, operation_id) LPG deduplication, 409 conflict guard, and isolation."""
+    repo = InMemoryLpgTtvcRepository()
+    hotel_a = _make_auth("usr-hotel-a", "representative", ["prop-hotel-a"])
+    hotel_b = _make_auth("usr-hotel-b", "representative", ["prop-hotel-b"])
+    active_auth = {"ctx": hotel_a}
+
+    app.dependency_overrides[get_lpg_ttvc_repository] = lambda: repo
+    app.dependency_overrides[get_lpg_ttvc_auth_context] = lambda: active_auth["ctx"]
+    client = TestClient(app)
+
+    base_lpg = {
+        "property_id": "prop-hotel-a",
+        "period": "2026-10-01",
+        "cylinder_size_kg": 37.5,
+        "cylinder_count": 4,  # 150.0 kg
+        "supplier": "Litro Gas Commercial",
+        "cost_lkr": 50000,
+        "invoice_ref": "INV-LPG-900",
+    }
+
+    try:
+        # 1. Lost-response replay counts ONCE: initial submit + identical normalized retry with operation_id A
+        r1 = client.post(
+            "/api/v1/lpg/entries",
+            headers={"Idempotency-Key": "op-lpg-A"},
+            json={**base_lpg, "operation_id": "op-lpg-A"},
+        )
+        assert r1.status_code == 201, r1.text
+        first = r1.json()
+        assert first["operation_id"] == "op-lpg-A"
+        assert first["total_weight_kg"] == 150.0
+
+        r1_retry = client.post(
+            "/api/v1/lpg/entries",
+            headers={"Idempotency-Key": "op-lpg-A"},
+            json={
+                "invoice_ref": "  inv-lpg-900 ",
+                "cost_lkr": 50000.00,
+                "supplier": "  litro   gas commercial ",
+                "cylinder_count": 4,
+                "cylinder_size_kg": 37.50,
+                "notes": "   ",
+                "submission_id": None,
+                "period": "2026-10-01",
+                "property_id": "prop-hotel-a",
+                "operation_id": "op-lpg-A",
+            },
+        )
+        assert r1_retry.status_code == 201, r1_retry.text
+        assert r1_retry.json()["id"] == first["id"]
+
+        rows_after_retry = client.get("/api/v1/lpg/entries").json()
+        assert len(rows_after_retry) == 1
+        assert sum(r["total_weight_kg"] for r in rows_after_retry) == 150.0
+
+        # 2. Conflicting retry with SAME operation_id A and modified payload (e.g. 6 cylinders) -> HTTP 409
+        r_conflict = client.post(
+            "/api/v1/lpg/entries",
+            headers={"Idempotency-Key": "op-lpg-A"},
+            json={
+                **base_lpg,
+                "cylinder_count": 6,
+                "operation_id": "op-lpg-A",
+            },
+        )
+        assert r_conflict.status_code == 409, r_conflict.text
+        assert "idempotency conflict" in r_conflict.json()["detail"].lower()
+
+        # Verify repository raises LpgTtvcIdempotencyConflictError directly too
+        with pytest.raises(LpgTtvcIdempotencyConflictError):
+            repo.create_lpg_entry(
+                LpgEntryCreate(
+                    property_id="prop-hotel-a",
+                    operation_id="op-lpg-A",
+                    period=date(2026, 10, 1),
+                    cylinder_size_kg=12.5,
+                    cylinder_count=4,
+                    supplier="Litro Gas Commercial",
+                    cost_lkr=50000,
+                    invoice_ref="INV-LPG-900",
+                ),
+                authorized_property_id="prop-hotel-a",
+            )
+
+        rows_after_conflict = client.get("/api/v1/lpg/entries").json()
+        assert len(rows_after_conflict) == 1
+        assert rows_after_conflict[0]["id"] == first["id"]
+        assert rows_after_conflict[0]["cylinder_count"] == 4
+        assert sum(r["total_weight_kg"] for r in rows_after_conflict) == 150.0
+
+        # 3. Separate intentional purchase with identical values and NEW operation_id B -> counts TWICE (300 kg)
+        r2 = client.post(
+            "/api/v1/lpg/entries",
+            headers={"Idempotency-Key": "op-lpg-B"},
+            json={**base_lpg, "operation_id": "op-lpg-B"},
+        )
+        assert r2.status_code == 201, r2.text
+        assert r2.json()["id"] != first["id"]
+        assert r2.json()["operation_id"] == "op-lpg-B"
+
+        rows_after_second = client.get("/api/v1/lpg/entries").json()
+        assert len(rows_after_second) == 2
+        assert sum(r["total_weight_kg"] for r in rows_after_second) == 300.0
+
+        # 4. Property isolation: Property B reusing operation_id A with different payload does NOT collide
+        active_auth["ctx"] = hotel_b
+        r_b = client.post(
+            "/api/v1/lpg/entries",
+            headers={"Idempotency-Key": "op-lpg-A"},
+            json={
+                "property_id": "prop-hotel-b",
+                "period": "2026-10-01",
+                "cylinder_size_kg": 12.5,
+                "cylinder_count": 2,  # 25.0 kg
+                "operation_id": "op-lpg-A",
+            },
+        )
+        assert r_b.status_code == 201, r_b.text
+        assert r_b.json()["property_id"] == "prop-hotel-b"
+        assert r_b.json()["id"] != first["id"]
+        assert r_b.json()["total_weight_kg"] == 25.0
+
+        b_rows = client.get("/api/v1/lpg/entries").json()
+        assert len(b_rows) == 1
+        assert sum(r["total_weight_kg"] for r in b_rows) == 25.0
+
+        # 5. Blank/whitespace operation_id or mismatched Idempotency-Key header -> 422
+        assert (
+            client.post(
+                "/api/v1/lpg/entries",
+                json={
+                    "property_id": "prop-hotel-b",
+                    "period": "2026-10-01",
+                    "cylinder_size_kg": 12.5,
+                    "cylinder_count": 2,
+                    "operation_id": "   ",
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/lpg/entries",
+                headers={"Idempotency-Key": "   "},
+                json={
+                    "property_id": "prop-hotel-b",
+                    "period": "2026-10-01",
+                    "cylinder_size_kg": 12.5,
+                    "cylinder_count": 2,
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/lpg/entries",
+                headers={"Idempotency-Key": "op-header-x"},
+                json={
+                    "property_id": "prop-hotel-b",
+                    "period": "2026-10-01",
+                    "cylinder_size_kg": 12.5,
+                    "cylinder_count": 2,
+                    "operation_id": "op-body-y",
+                },
+            ).status_code
+            == 422
+        )
     finally:
         app.dependency_overrides.clear()

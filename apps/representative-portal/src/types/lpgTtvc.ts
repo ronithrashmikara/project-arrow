@@ -18,6 +18,8 @@ export interface LpgEvidenceAttachment {
 
 export interface LpgEntryCreateInput {
   property_id: string;
+  /** Stable client-generated idempotency key unique per (property_id, operation_id). */
+  operation_id?: string | null;
   submission_id?: string | null;
   period: string; // YYYY-MM-01
   cylinder_size_kg: number;
@@ -34,6 +36,8 @@ export interface LpgEntry {
   id: string;
   /** Stable client-side correlation ID retained across offline replay and ledger sync. */
   client_id?: string | null;
+  /** Stable client-generated idempotency key echoed by the backend. */
+  operation_id?: string | null;
   property_id: string;
   submission_id?: string | null;
   period: string;

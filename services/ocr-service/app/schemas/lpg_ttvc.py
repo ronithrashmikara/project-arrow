@@ -36,6 +36,12 @@ class LpgEntryCreate(BaseModel):
         max_length=64,
         description="Target property ID (validated against authenticated membership).",
     )
+    operation_id: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        description="Optional client-generated idempotency key unique per (property_id, operation_id).",
+    )
     submission_id: Optional[str] = Field(default=None, max_length=64)
     period: date = Field(..., description="Billing month date (YYYY-MM-01).")
     cylinder_size_kg: float = Field(..., description="Weight per cylinder in kg (e.g. 12.5, 37.5, 5).")
@@ -53,6 +59,7 @@ class LpgEntryResponse(BaseModel):
 
     id: str
     property_id: str
+    operation_id: Optional[str] = None
     submission_id: Optional[str] = None
     period: date
     cylinder_size_kg: float

@@ -68,11 +68,11 @@ and integration APIs for Sri Lankan tourist accommodation properties.
 - **Partner API (`/api/v1/partner/*`):** Read-only cross-module property summaries for external partners and auditors.
 
 ### Authentication Model
-- **Partner API (`/api/v1/partner/*`):** Requires an API key passed in the `X-API-Key` HTTP header (configured via `PARTNER_API_KEY`). Missing or invalid keys return `401 Unauthorized`.
-- **Internal Portal APIs (`/api/v1/ocr/*`, `/water/*`, `/scope3/*`, `/lpg/*`, `/ttvc/*`):** Protected by deployment-level gateway/CORS controls for the Representative Portal.
+- **Partner API (`/api/v1/partner/*`):** Fail-closed `X-API-Key` authentication configured via `PARTNER_API_KEYS_JSON` or `PARTNER_API_KEY` + `PARTNER_ALLOWED_PROPERTY_IDS`. Unconfigured credentials return `503 Service Unavailable`; missing/invalid keys return `401 Unauthorized`; unauthorized property access returns `403 Forbidden`.
+- **Internal Portal APIs (`/api/v1/ocr/*`, `/water/*`, `/scope3/*`, `/lpg/*`, `/ttvc/*`):** Protected by property-scoped authentication dependencies and deployment-level gateway/CORS controls for the Representative Portal.
 
 ### Response & Validation Conventions
-- Billing periods use ISO-8601 month strings (`YYYY-MM`) or month-start dates (`YYYY-MM-01`).
+- Billing periods strictly use real calendar dates in `YYYY-MM` or `YYYY-MM-DD` format (invalid dates or formats return `422 Unprocessable Entity`).
 - Supporting evidence attachments carry SHA-256 hex digests (`file_hash`) for audit traceability.
 - Domain validation errors return `422 Unprocessable Entity` with descriptive `detail` messages.
 """.strip()

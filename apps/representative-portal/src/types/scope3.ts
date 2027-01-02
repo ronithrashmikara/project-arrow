@@ -62,6 +62,8 @@ export interface Scope3EvidenceAttachment {
 
 export interface Scope3EntryCreateInput {
   property_id: string;
+  /** Stable client-generated idempotency key sent on initial POST and every retry. */
+  operation_id?: string | null;
   submission_id?: string | null;
   category: Scope3Category;
   period: string; // YYYY-MM-01
@@ -89,7 +91,6 @@ export interface Scope3EntryCreateInput {
   passenger_count?: number | null;
 
   // Shared metadata
-  operation_id?: string | null;
   notes?: string | null;
   recorded_by?: string | null;
   evidence?: Scope3EvidenceAttachment | null;
@@ -97,6 +98,9 @@ export interface Scope3EntryCreateInput {
 
 export interface Scope3Entry {
   id: string;
+  /** Stable client-side correlation ID retained across offline replay and ledger sync. */
+  client_id?: string | null;
+  /** Stable idempotency key unique per (property_id, operation_id). */
   operation_id?: string | null;
   property_id: string;
   submission_id?: string | null;
@@ -124,7 +128,7 @@ export interface Scope3Entry {
   recorded_by?: string | null;
   evidence?: Scope3EvidenceAttachment | null;
   created_at: string;
-  sync_status?: 'synced' | 'queued_offline';
+  sync_status?: 'synced' | 'pending' | 'queued_offline';
 }
 
 export const STARTER_FOOD_CATEGORIES: FoodCategoryItem[] = [

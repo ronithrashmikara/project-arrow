@@ -18,6 +18,8 @@ export interface LpgEvidenceAttachment {
 
 export interface LpgEntryCreateInput {
   property_id: string;
+  /** Stable client-generated idempotency key unique per (property_id, operation_id). */
+  operation_id?: string | null;
   submission_id?: string | null;
   period: string; // YYYY-MM-01
   cylinder_size_kg: number;
@@ -32,6 +34,10 @@ export interface LpgEntryCreateInput {
 
 export interface LpgEntry {
   id: string;
+  /** Stable client-side correlation ID retained across offline replay and ledger sync. */
+  client_id?: string | null;
+  /** Stable client-generated idempotency key echoed by the backend. */
+  operation_id?: string | null;
   property_id: string;
   submission_id?: string | null;
   period: string;
@@ -46,7 +52,7 @@ export interface LpgEntry {
   recorded_by?: string | null;
   evidence?: LpgEvidenceAttachment | null;
   created_at: string;
-  sync_status?: 'synced' | 'queued_offline';
+  sync_status?: 'synced' | 'pending' | 'queued_offline';
 }
 
 export type LpgSizePreset = '12.5' | '37.5' | '5' | 'custom';
@@ -140,4 +146,5 @@ export interface TtvcImportResponse {
   error_summary: TtvcRowIssue[];
   imported_by: string;
   completed_at: string;
+  sync_status?: 'synced' | 'pending';
 }

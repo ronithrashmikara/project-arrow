@@ -56,7 +56,19 @@ class PartnerLpgTtvcSummary(BaseModel):
     total_lpg_weight_kg: float = Field(..., ge=0)
     total_lpg_cost_lkr: float = Field(..., ge=0)
     ttvc_imported_rows_count: int = Field(..., ge=0)
-    ttvc_import_jobs_count: int = Field(..., ge=0)
+    ttvc_import_jobs_count: int = Field(
+        ...,
+        ge=0,
+        description=(
+            "Distinct TTVC import jobs contributing rows in the requested period "
+            "(or all distinct import jobs when no period filter is applied)."
+        ),
+    )
+    ttvc_lifetime_import_jobs_count: int = Field(
+        ...,
+        ge=0,
+        description="Total distinct TTVC import jobs ever recorded for this property.",
+    )
 
 
 class PartnerPropertySummaryResponse(BaseModel):

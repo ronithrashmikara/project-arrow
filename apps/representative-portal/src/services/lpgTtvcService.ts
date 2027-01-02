@@ -1,10 +1,17 @@
 /**
  * LPG Cylinder Entry & TTVC Excel Validation/Import Service Layer.
  *
- * - API-first (`GET/POST /api/v1/lpg/entries`, `POST /api/v1/ttvc/validate`,
- *   `POST /api/v1/ttvc/import`) with seamless localStorage fallback so the UI
- *   works end-to-end offline or without a live PostgreSQL connection.
- * - Logs every saved LPG refill and confirmed TTVC import to Confirmed Ledger History.
+ * - Explicit HTTP status-code error handling via `LpgTtvcHttpError` (never falls
+ *   through to local saves, fingerprints, or Confirmed Ledger entries on 4xx/5xx).
+ * - Ack-based sync: marks records/imports as `synced` ONLY after a 2xx server
+ *   acknowledgement, never based on `navigator.onLine`.
+ * - Genuine transport/network failures (offline, fetch TypeError, AbortError timeout)
+ *   are queued as `pending` per property without prematurely recording fingerprints,
+ *   so retries succeed cleanly once connectivity returns and confirm to Confirmed
+ *   Ledger History exactly once after server acknowledgement.
+ * - Per-property localStorage partitioning with ID-based reconciliation, explicit
+ *   quota/persistence error propagation (`LpgTtvcStorageError`), and strict
+ *   separation between successful empty (`[]`) API results and read-only demo data.
  */
 
 import {
@@ -23,16 +30,77 @@ import {
   addLedgerEntry,
   computeSha256,
   LedgerEntry,
+  markLpgLedgerEntrySynced,
 } from './ledgerStore';
 import { DEFAULT_PROPERTY_ID } from './waterService';
 
 const API_BASE_URL = 'http://localhost:8000/api/v1';
 const REQUEST_TIMEOUT_MS = 10_000;
 
-const LPG_STORAGE_KEY = 'project_arrow_lpg_entries_v1';
-const TTVC_IMPORTED_KEYS_STORAGE = 'project_arrow_ttvc_imported_keys_v1';
+export const LPG_STORAGE_KEY = 'project_arrow_lpg_entries_v1';
+export const TTVC_IMPORTED_KEYS_STORAGE = 'project_arrow_ttvc_imported_keys_v1';
+export const TTVC_PENDING_IMPORTS_STORAGE_KEY = 'project_arrow_ttvc_pending_imports_v1';
 
-const DEFAULT_DEMO_LPG_ENTRIES: LpgEntry[] = [
+/** Typed HTTP error for explicit non-2xx status-code handling. */
+export class LpgTtvcHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'LpgTtvcHttpError';
+    this.status = status;
+  }
+}
+
+/** Typed storage error surfaced whenever localStorage quota/persistence fails. */
+export class LpgTtvcStorageError extends Error {
+  readonly cause?: unknown;
+
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    this.name = 'LpgTtvcStorageError';
+    this.cause = cause;
+  }
+}
+
+interface LpgPropertyStore {
+  version: 2;
+  byProperty: Record<string, LpgEntry[]>;
+}
+
+interface TtvcFingerprintStore {
+  version: 2;
+  byProperty: Record<string, string[]>;
+}
+
+export interface PendingTtvcImportJob {
+  /** Unique stable job identifier for this queued sheet/row batch. */
+  job_id: string;
+  /** Backward-compatible alias equal to `job_id`. */
+  id: string;
+  property_id: string;
+  /** Deterministic content signature of this specific batch's rows. */
+  batch_signature: string;
+  request: TtvcImportRequest;
+  preview_outcome: TtvcImportResponse;
+  queued_at: string;
+  sync_status: 'pending';
+}
+
+function generateUniqueId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+interface TtvcPendingImportsStore {
+  version: 2;
+  byProperty: Record<string, PendingTtvcImportJob[]>;
+}
+
+/** Read-only demo LPG entries — kept strictly separate from live API responses and never persisted to storage. */
+export const DEMO_LPG_ENTRIES: readonly LpgEntry[] = Object.freeze([
   {
     id: 'lpg-demo-01',
     property_id: DEFAULT_PROPERTY_ID,
@@ -63,7 +131,28 @@ const DEFAULT_DEMO_LPG_ENTRIES: LpgEntry[] = [
     created_at: '2026-10-28T15:10:00.000Z',
     sync_status: 'synced',
   },
-];
+]);
+
+function isPendingStatus(status?: LpgEntry['sync_status']): boolean {
+  return status === 'pending' || status === 'queued_offline';
+}
+
+/** True ONLY for genuine network/transport errors (fetch TypeError or AbortError timeout). */
+export function isNetworkOrTransportError(err: unknown): boolean {
+  if (err instanceof LpgTtvcHttpError || err instanceof LpgTtvcStorageError) {
+    return false;
+  }
+  if (err instanceof TypeError) {
+    return true;
+  }
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError') {
+    return true;
+  }
+  if (err instanceof Error && err.name === 'AbortError') {
+    return true;
+  }
+  return false;
+}
 
 async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
   const controller = new AbortController();
@@ -75,29 +164,98 @@ async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Respon
   }
 }
 
+async function extractHttpErrorDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = await res.json();
+    if (typeof body?.detail === 'string' && body.detail.trim()) {
+      return body.detail.trim();
+    }
+  } catch {
+    // Non-JSON error response
+  }
+  return fallback;
+}
+
+function buildHttpError(status: number, detail: string): LpgTtvcHttpError {
+  if (status === 401) {
+    return new LpgTtvcHttpError(
+      401,
+      detail || 'Authentication required. Please sign in to access LPG & TTVC records.',
+    );
+  }
+  if (status === 403) {
+    return new LpgTtvcHttpError(
+      403,
+      detail || 'Access denied: you do not have permission for this property.',
+    );
+  }
+  if (status === 409) {
+    return new LpgTtvcHttpError(
+      409,
+      detail || 'Idempotency conflict: a different LPG entry was already recorded with this operation key.',
+    );
+  }
+  if (status === 422) {
+    return new LpgTtvcHttpError(
+      422,
+      detail || 'Request failed validation. Please verify your entries and try again.',
+    );
+  }
+  return new LpgTtvcHttpError(status, detail || `Server rejected request (HTTP ${status}).`);
+}
+
 // ---------------------------------------------------------------------------
-// LPG Cylinder Storage & API
+// LPG Cylinder Per-Property Storage & API
 // ---------------------------------------------------------------------------
 
-function loadLocalLpgEntries(): LpgEntry[] {
+/** Read per-property LPG store without ever seeding demo rows into localStorage. */
+export function readLpgStore(): LpgPropertyStore {
   try {
     const raw = localStorage.getItem(LPG_STORAGE_KEY);
     if (!raw) {
-      saveLocalLpgEntries(DEFAULT_DEMO_LPG_ENTRIES);
-      return DEFAULT_DEMO_LPG_ENTRIES;
+      return { version: 2, byProperty: {} };
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : DEFAULT_DEMO_LPG_ENTRIES;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      parsed.byProperty &&
+      typeof parsed.byProperty === 'object'
+    ) {
+      const normalized: Record<string, LpgEntry[]> = {};
+      for (const [propId, list] of Object.entries(parsed.byProperty)) {
+        if (Array.isArray(list)) {
+          normalized[propId] = list as LpgEntry[];
+        }
+      }
+      return { version: 2, byProperty: normalized };
+    }
+    // Backward-compatible read of legacy flat array -> partition by property_id
+    if (Array.isArray(parsed)) {
+      const byProperty: Record<string, LpgEntry[]> = {};
+      for (const item of parsed as LpgEntry[]) {
+        if (!item || typeof item !== 'object' || !item.property_id) continue;
+        if (!byProperty[item.property_id]) byProperty[item.property_id] = [];
+        byProperty[item.property_id].push(item);
+      }
+      return { version: 2, byProperty };
+    }
+    return { version: 2, byProperty: {} };
   } catch {
-    return DEFAULT_DEMO_LPG_ENTRIES;
+    return { version: 2, byProperty: {} };
   }
 }
 
-function saveLocalLpgEntries(entries: LpgEntry[]): void {
+/** Persist per-property LPG store; explicitly surfaces quota/persistence errors. */
+function writeLpgStore(store: LpgPropertyStore): void {
   try {
-    localStorage.setItem(LPG_STORAGE_KEY, JSON.stringify(entries));
-  } catch {
-    // Ignore storage quota errors
+    localStorage.setItem(LPG_STORAGE_KEY, JSON.stringify(store));
+  } catch (err: unknown) {
+    throw new LpgTtvcStorageError(
+      'Unable to save LPG entry to local browser storage (storage quota may be exceeded). Remove or compress large receipt photos and try again.',
+      err,
+    );
   }
 }
 
@@ -106,6 +264,65 @@ function sortLpgNewestFirst(entries: LpgEntry[]): LpgEntry[] {
     const pCmp = b.period.localeCompare(a.period);
     return pCmp !== 0 ? pCmp : b.created_at.localeCompare(a.created_at);
   });
+}
+
+/**
+ * Reconcile fetched remote LPG rows with local cached/pending rows for a single property.
+ * - Remote entries are authoritative for synced rows (`sync_status: 'synced'`).
+ * - Local `pending` / `queued_offline` entries not yet confirmed on the server are preserved.
+ * - When a pending entry's stable ID appears in remote rows, the synced server copy wins.
+ */
+export function reconcileLpgEntries(
+  localEntries: LpgEntry[],
+  remoteEntries: LpgEntry[],
+): LpgEntry[] {
+  const byId = new Map<string, LpgEntry>();
+  const localById = new Map<string, LpgEntry>();
+  const localByOperationId = new Map<string, LpgEntry>();
+  for (const local of localEntries) {
+    localById.set(local.id, local);
+    const localOpId = local.operation_id ?? local.client_id;
+    if (localOpId) {
+      localByOperationId.set(localOpId, local);
+    }
+  }
+
+  const syncedClientIds = new Set<string>();
+  const syncedOperationIds = new Set<string>();
+
+  for (const remote of remoteEntries) {
+    const existingLocal =
+      localById.get(remote.id) ??
+      (remote.operation_id ? localByOperationId.get(remote.operation_id) : undefined);
+    const merged: LpgEntry = {
+      ...remote,
+      client_id: remote.client_id ?? existingLocal?.client_id ?? remote.operation_id ?? undefined,
+      operation_id: remote.operation_id ?? existingLocal?.operation_id ?? undefined,
+      sync_status: 'synced',
+    };
+    byId.set(remote.id, merged);
+    if (merged.client_id) {
+      syncedClientIds.add(merged.client_id);
+    }
+    if (merged.operation_id) {
+      syncedOperationIds.add(merged.operation_id);
+    }
+  }
+
+  for (const local of localEntries) {
+    const localClientId = local.client_id ?? local.id;
+    const localOpId = local.operation_id ?? local.client_id ?? local.id;
+    if (
+      isPendingStatus(local.sync_status) &&
+      !byId.has(local.id) &&
+      !syncedClientIds.has(localClientId) &&
+      !syncedOperationIds.has(localOpId)
+    ) {
+      byId.set(local.id, local);
+    }
+  }
+
+  return sortLpgNewestFirst(Array.from(byId.values()));
 }
 
 function validateLpgInput(input: LpgEntryCreateInput): void {
@@ -126,12 +343,30 @@ function validateLpgInput(input: LpgEntryCreateInput): void {
   }
 }
 
-/** Load LPG cylinder entries for a property (API-first with localStorage fallback). */
+export interface FetchLpgEntriesOptions {
+  /** Opt in to read-only demo data ONLY when offline/unreachable AND local cache is empty. */
+  allowDemoFallback?: boolean;
+}
+
+export interface FetchLpgEntriesResult {
+  entries: LpgEntry[];
+  fromBackend: boolean;
+  isDemo: boolean;
+}
+
+/**
+ * Load LPG cylinder entries for a property:
+ * - Reconciles fetched rows with local pending rows by stable ID without dropping
+ *   pending records or touching other properties.
+ * - Keeps a successful empty (`[]`) API response strictly distinct from demo rows.
+ */
 export async function fetchLpgEntries(
   propertyId: string = DEFAULT_PROPERTY_ID,
-  isOnline: boolean = navigator.onLine,
-): Promise<{ entries: LpgEntry[]; fromBackend: boolean }> {
-  const localEntries = loadLocalLpgEntries().filter((e) => e.property_id === propertyId);
+  isOnline: boolean = typeof navigator !== 'undefined' ? navigator.onLine : true,
+  options: FetchLpgEntriesOptions = {},
+): Promise<FetchLpgEntriesResult> {
+  const store = readLpgStore();
+  const localForProperty = store.byProperty[propertyId] ?? [];
 
   if (isOnline) {
     try {
@@ -140,21 +375,57 @@ export async function fetchLpgEntries(
       );
       if (res.ok) {
         const remoteEntries: LpgEntry[] = await res.json();
-        if (remoteEntries.length > 0) {
-          const sorted = sortLpgNewestFirst(remoteEntries);
-          saveLocalLpgEntries(sorted);
-          return { entries: sorted, fromBackend: true };
-        }
+        const safeRemote = Array.isArray(remoteEntries) ? remoteEntries : [];
+        const reconciled = reconcileLpgEntries(localForProperty, safeRemote);
+
+        writeLpgStore({
+          version: 2,
+          byProperty: {
+            ...store.byProperty,
+            [propertyId]: reconciled,
+          },
+        });
+
+        return { entries: reconciled, fromBackend: true, isDemo: false };
       }
-    } catch {
-      // Fallback to local cache
+
+      const detail = await extractHttpErrorDetail(res, '');
+      throw buildHttpError(res.status, detail);
+    } catch (err: unknown) {
+      if (!isNetworkOrTransportError(err)) {
+        throw err;
+      }
+      // Genuine transport failure -> fall back to per-property local store
     }
   }
 
-  return { entries: sortLpgNewestFirst(localEntries), fromBackend: false };
+  if (localForProperty.length > 0) {
+    return {
+      entries: sortLpgNewestFirst(localForProperty),
+      fromBackend: false,
+      isDemo: false,
+    };
+  }
+
+  if (options.allowDemoFallback) {
+    const demoForProperty = DEMO_LPG_ENTRIES.filter((e) => e.property_id === propertyId);
+    return {
+      entries: sortLpgNewestFirst(demoForProperty),
+      fromBackend: false,
+      isDemo: demoForProperty.length > 0,
+    };
+  }
+
+  return { entries: [], fromBackend: false, isDemo: false };
 }
 
-/** Validate, save (API-first + localStorage fallback), and log an LPG entry to Confirmed Ledger. */
+/**
+ * Validate, persist, and log an LPG entry:
+ * - Rejects non-2xx server responses with `LpgTtvcHttpError` (no local save, no ledger write).
+ * - Marks `sync_status: 'synced'` ONLY after a 2xx server acknowledgement.
+ * - Queues genuine transport failures or offline saves as `sync_status: 'pending'`.
+ * - Surfaces `localStorage` quota failures via `LpgTtvcStorageError` before reporting success.
+ */
 export async function createLpgEntry(params: {
   input: LpgEntryCreateInput;
   isOnline: boolean;
@@ -163,103 +434,356 @@ export async function createLpgEntry(params: {
 
   validateLpgInput(input);
 
+  // Generate a stable operation_id BEFORE the first POST attempt so lost-response retries are idempotent
+  const operationId = input.operation_id?.trim() || generateUniqueId('lpg-op');
+  const requestPayload: LpgEntryCreateInput = {
+    ...input,
+    operation_id: operationId,
+  };
+
   let saved: LpgEntry | null = null;
+  let serverAcknowledged = false;
 
   if (isOnline) {
     try {
       const res = await fetchWithTimeout(`${API_BASE_URL}/lpg/entries`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': operationId,
+        },
+        body: JSON.stringify(requestPayload),
       });
       if (res.ok) {
         const remote: LpgEntry = await res.json();
-        saved = { ...remote, sync_status: 'synced' };
-      } else if (res.status === 422) {
-        const errBody = await res.json().catch(() => null);
-        throw new Error(
-          typeof errBody?.detail === 'string'
-            ? errBody.detail
-            : 'Please verify the LPG cylinder entry values.',
-        );
+        saved = {
+          ...remote,
+          client_id: operationId,
+          operation_id: remote.operation_id ?? operationId,
+          sync_status: 'synced',
+        };
+        serverAcknowledged = true;
+      } else {
+        const detail = await extractHttpErrorDetail(res, '');
+        throw buildHttpError(res.status, detail);
       }
     } catch (err: unknown) {
-      if (
-        err instanceof Error &&
-        (err.message.includes('greater than zero') ||
-          err.message.includes('negative') ||
-          err.message.includes('realistic') ||
-          err.message.includes('verify the LPG'))
-      ) {
+      if (!isNetworkOrTransportError(err)) {
         throw err;
       }
-      // Network failure -> fall back to local persistence
+      // Genuine network/transport failure -> fall through to pending local entry with the SAME operationId
     }
   }
 
   if (!saved) {
-    const sizeKg = Math.round(input.cylinder_size_kg * 10000) / 10000;
-    const totalWeightKg = Math.round(sizeKg * input.cylinder_count * 10000) / 10000;
+    const sizeKg = Math.round(requestPayload.cylinder_size_kg * 10000) / 10000;
+    const totalWeightKg = Math.round(sizeKg * requestPayload.cylinder_count * 10000) / 10000;
     saved = {
-      id: `lpg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      property_id: input.property_id,
-      submission_id: input.submission_id ?? null,
-      period: input.period,
+      id: operationId,
+      client_id: operationId,
+      operation_id: operationId,
+      property_id: requestPayload.property_id,
+      submission_id: requestPayload.submission_id ?? null,
+      period: requestPayload.period,
       cylinder_size_kg: sizeKg,
-      cylinder_count: input.cylinder_count,
+      cylinder_count: requestPayload.cylinder_count,
       total_weight_kg: totalWeightKg,
       unit: 'kg',
-      supplier: input.supplier?.trim() || null,
-      cost_lkr: input.cost_lkr != null ? Math.round(input.cost_lkr * 100) / 100 : null,
-      invoice_ref: input.invoice_ref?.trim() || null,
-      notes: input.notes?.trim() || null,
-      recorded_by: input.recorded_by?.trim() || 'Hotel Sustainability Rep',
-      evidence: input.evidence ?? null,
+      supplier: requestPayload.supplier?.trim() || null,
+      cost_lkr:
+        requestPayload.cost_lkr != null ? Math.round(requestPayload.cost_lkr * 100) / 100 : null,
+      invoice_ref: requestPayload.invoice_ref?.trim() || null,
+      notes: requestPayload.notes?.trim() || null,
+      recorded_by: requestPayload.recorded_by?.trim() || 'Hotel Sustainability Rep',
+      evidence: requestPayload.evidence ?? null,
       created_at: new Date().toISOString(),
-      sync_status: isOnline ? 'synced' : 'queued_offline',
+      sync_status: 'pending',
     };
   }
 
-  const existing = loadLocalLpgEntries();
-  saveLocalLpgEntries(sortLpgNewestFirst([saved, ...existing.filter((e) => e.id !== saved!.id)]));
+  // Persist into per-property local store FIRST so quota errors fail loudly before ledger/success
+  const store = readLpgStore();
+  const previousStoreSnapshot: LpgPropertyStore = {
+    version: 2,
+    byProperty: { ...store.byProperty },
+  };
+  const targetProp = saved.property_id;
+  const existingForProp = store.byProperty[targetProp] ?? [];
+  writeLpgStore({
+    version: 2,
+    byProperty: {
+      ...store.byProperty,
+      [targetProp]: sortLpgNewestFirst([
+        saved,
+        ...existingForProp.filter((e) => e.id !== saved!.id),
+      ]),
+    },
+  });
 
   const evidenceHash =
     saved.evidence?.file_hash || (await computeSha256(JSON.stringify(saved)));
+  const clientCorrelationId = saved.client_id ?? saved.id;
 
-  addLedgerEntry({
-    id: `lpg-${saved.id}`,
-    source: 'manual_entry',
-    category: `LPG Cylinders (${saved.cylinder_size_kg} kg)`,
-    scope: 'Scope 1',
-    summaryValue: `${saved.total_weight_kg.toLocaleString()} kg (${saved.cylinder_count} × ${saved.cylinder_size_kg} kg)`,
-    numericValue: saved.total_weight_kg,
-    unit: 'kg',
-    periodOrDate: saved.period.slice(0, 7),
-    accountOrRef:
-      saved.invoice_ref ||
-      saved.supplier ||
-      `${saved.cylinder_count} × ${saved.cylinder_size_kg} kg cylinders`,
-    submittedBy: saved.recorded_by || 'Hotel Sustainability Rep',
-    timestamp: saved.created_at,
-    evidenceHash,
-    syncStatus: saved.sync_status === 'queued_offline' ? 'queued_offline' : 'synced',
-    details: {
-      cylinder_size_kg: saved.cylinder_size_kg,
-      cylinder_count: saved.cylinder_count,
-      total_weight_kg: saved.total_weight_kg,
-      supplier: saved.supplier,
-      cost_lkr: saved.cost_lkr,
-      invoice_ref: saved.invoice_ref,
-      photo_attached: Boolean(saved.evidence),
-      notes: saved.notes,
-    },
-  });
+  try {
+    addLedgerEntry(
+      {
+        id: `lpg-${clientCorrelationId}`,
+        source: 'manual_entry',
+        category: `LPG Cylinders (${saved.cylinder_size_kg} kg)`,
+        scope: 'Scope 1',
+        summaryValue: `${saved.total_weight_kg.toLocaleString()} kg (${saved.cylinder_count} × ${saved.cylinder_size_kg} kg)`,
+        numericValue: saved.total_weight_kg,
+        unit: 'kg',
+        periodOrDate: saved.period.slice(0, 7),
+        accountOrRef:
+          saved.invoice_ref ||
+          saved.supplier ||
+          `${saved.cylinder_count} × ${saved.cylinder_size_kg} kg cylinders`,
+        submittedBy: saved.recorded_by || 'Hotel Sustainability Rep',
+        timestamp: saved.created_at,
+        evidenceHash,
+        syncStatus: serverAcknowledged ? 'synced' : 'queued_offline',
+        details: {
+          managed_sync: 'lpg',
+          lpg_client_id: clientCorrelationId,
+          server_entry_id: serverAcknowledged ? saved.id : undefined,
+          cylinder_size_kg: saved.cylinder_size_kg,
+          cylinder_count: saved.cylinder_count,
+          total_weight_kg: saved.total_weight_kg,
+          supplier: saved.supplier,
+          cost_lkr: saved.cost_lkr,
+          invoice_ref: saved.invoice_ref,
+          photo_attached: Boolean(saved.evidence),
+          notes: saved.notes,
+        },
+      },
+      { throwOnStorageError: true },
+    );
+  } catch (err: unknown) {
+    try {
+      writeLpgStore(previousStoreSnapshot);
+    } catch {
+      // Best-effort rollback when browser storage is full
+    }
+    throw new LpgTtvcStorageError(
+      'Unable to record LPG entry in Confirmed Ledger (browser storage quota may be exceeded). Remove or compress large receipt photos and try again.',
+      err,
+    );
+  }
 
   return saved;
 }
 
+/** Reconstruct the backend POST payload from a locally queued LPG entry. */
+export function toLpgCreateInputFromPendingEntry(entry: LpgEntry): LpgEntryCreateInput {
+  return {
+    property_id: entry.property_id,
+    operation_id: entry.operation_id ?? entry.client_id ?? entry.id,
+    submission_id: entry.submission_id ?? null,
+    period: entry.period,
+    cylinder_size_kg: entry.cylinder_size_kg,
+    cylinder_count: entry.cylinder_count,
+    supplier: entry.supplier ?? null,
+    cost_lkr: entry.cost_lkr ?? null,
+    invoice_ref: entry.invoice_ref ?? null,
+    notes: entry.notes ?? null,
+    recorded_by: entry.recorded_by ?? null,
+    evidence: entry.evidence ?? null,
+  };
+}
+
+export interface LpgSyncErrorItem {
+  entryId: string;
+  propertyId: string;
+  status?: number;
+  message: string;
+}
+
+export interface LpgSyncResult {
+  attempted: number;
+  synced: number;
+  failed: number;
+  errors: LpgSyncErrorItem[];
+}
+
+/** Count locally queued LPG entries awaiting server acknowledgement. */
+export function countPendingLpgEntries(propertyId?: string): number {
+  const store = readLpgStore();
+  if (propertyId) {
+    return (store.byProperty[propertyId] ?? []).filter((e) => isPendingStatus(e.sync_status)).length;
+  }
+  return Object.values(store.byProperty).reduce(
+    (sum, list) => sum + list.filter((e) => isPendingStatus(e.sync_status)).length,
+    0,
+  );
+}
+
+let activeLpgSyncPromise: Promise<LpgSyncResult> | null = null;
+
+/**
+ * Ack-based dual-store replay for queued LPG entries:
+ * - Sends each pending entry to `POST /api/v1/lpg/entries`.
+ * - ONLY on a `2xx` server acknowledgement transitions BOTH stores:
+ *     1. `lpgTtvcService` store (`pending` -> `synced`, updated with authoritative server ID)
+ *     2. `ledgerStore` (`queued_offline` -> `synced`, correlated in-place by client ID)
+ * - On non-2xx HTTP responses (`401`, `403`, `422`, `500`) or network/transport failures,
+ *   leaves BOTH stores un-promoted with zero duplicates.
+ * - Safe and idempotent on repeat calls (zero duplicate LPG or Confirmed Ledger rows).
+ */
+export async function syncPendingLpgEntries(
+  options: { propertyId?: string; isOnline?: boolean } = {},
+): Promise<LpgSyncResult> {
+  const isOnline =
+    options.isOnline ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
+  if (!isOnline) {
+    return { attempted: 0, synced: 0, failed: 0, errors: [] };
+  }
+
+  if (activeLpgSyncPromise) {
+    return activeLpgSyncPromise;
+  }
+
+  const runSync = async (): Promise<LpgSyncResult> => {
+    const initialStore = readLpgStore();
+    const targetProperties = options.propertyId
+      ? [options.propertyId]
+      : Object.keys(initialStore.byProperty);
+
+    const pendingQueue: LpgEntry[] = [];
+    for (const propId of targetProperties) {
+      const list = initialStore.byProperty[propId] ?? [];
+      const pendingForProp = list
+        .filter((e) => isPendingStatus(e.sync_status))
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      pendingQueue.push(...pendingForProp);
+    }
+
+    if (pendingQueue.length === 0) {
+      return { attempted: 0, synced: 0, failed: 0, errors: [] };
+    }
+
+    let synced = 0;
+    let failed = 0;
+    const errors: LpgSyncErrorItem[] = [];
+
+    for (const pendingEntry of pendingQueue) {
+      const operationId = pendingEntry.operation_id ?? pendingEntry.client_id ?? pendingEntry.id;
+      const payload = toLpgCreateInputFromPendingEntry(pendingEntry);
+
+      let remote: LpgEntry;
+      try {
+        const res = await fetchWithTimeout(`${API_BASE_URL}/lpg/entries`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': operationId,
+          },
+          body: JSON.stringify(payload),
+        });
+
+        if (!res.ok) {
+          const detail = await extractHttpErrorDetail(res, '');
+          const httpErr = buildHttpError(res.status, detail);
+          failed += 1;
+          errors.push({
+            entryId: pendingEntry.id,
+            propertyId: pendingEntry.property_id,
+            status: res.status,
+            message: httpErr.message,
+          });
+          continue;
+        }
+
+        remote = (await res.json()) as LpgEntry;
+      } catch (err: unknown) {
+        failed += 1;
+        errors.push({
+          entryId: pendingEntry.id,
+          propertyId: pendingEntry.property_id,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Network error while syncing pending LPG entry.',
+        });
+        continue;
+      }
+
+      const clientId = pendingEntry.client_id ?? pendingEntry.id;
+      const confirmedEntry: LpgEntry = {
+        ...remote,
+        client_id: clientId,
+        operation_id: remote.operation_id ?? operationId,
+        sync_status: 'synced',
+      };
+
+      const latestStore = readLpgStore();
+      const previousSnapshot: LpgPropertyStore = {
+        version: 2,
+        byProperty: { ...latestStore.byProperty },
+      };
+      const propList = latestStore.byProperty[pendingEntry.property_id] ?? [];
+      const deduplicated = propList.filter(
+        (e) =>
+          e.id !== pendingEntry.id &&
+          e.id !== confirmedEntry.id &&
+          (e.client_id ?? e.id) !== clientId &&
+          (e.operation_id == null || e.operation_id !== confirmedEntry.operation_id),
+      );
+      const nextPropList = sortLpgNewestFirst([confirmedEntry, ...deduplicated]);
+
+      try {
+        writeLpgStore({
+          version: 2,
+          byProperty: {
+            ...latestStore.byProperty,
+            [pendingEntry.property_id]: nextPropList,
+          },
+        });
+
+        markLpgLedgerEntrySynced({
+          clientEntryId: clientId,
+          serverEntryId: confirmedEntry.id,
+          syncedAt: confirmedEntry.created_at,
+          evidenceHash: confirmedEntry.evidence?.file_hash,
+          throwOnStorageError: true,
+        });
+
+        synced += 1;
+      } catch (storageErr: unknown) {
+        try {
+          writeLpgStore(previousSnapshot);
+        } catch {
+          // Best-effort rollback
+        }
+        failed += 1;
+        errors.push({
+          entryId: pendingEntry.id,
+          propertyId: pendingEntry.property_id,
+          message:
+            storageErr instanceof Error
+              ? storageErr.message
+              : 'Unable to update local storage after server sync.',
+        });
+      }
+    }
+
+    return {
+      attempted: pendingQueue.length,
+      synced,
+      failed,
+      errors,
+    };
+  };
+
+  activeLpgSyncPromise = runSync().finally(() => {
+    activeLpgSyncPromise = null;
+  });
+
+  return activeLpgSyncPromise;
+}
+
 // ---------------------------------------------------------------------------
-// TTVC Validation & Import (API-First + Offline Mirror)
+// TTVC Validation & Ack-Based Import
 // ---------------------------------------------------------------------------
 
 const MONTH_NAME_TO_NUM: Record<string, number> = {
@@ -389,22 +913,120 @@ function detectMissingColumnsLocal(headers: string[]): string[] {
   return missing;
 }
 
-function loadImportedFingerprints(): Set<string> {
+export function readImportedFingerprintsStore(): TtvcFingerprintStore {
   try {
     const raw = localStorage.getItem(TTVC_IMPORTED_KEYS_STORAGE);
-    if (!raw) return new Set();
+    if (!raw) return { version: 2, byProperty: {} };
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed) : new Set();
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      parsed.byProperty &&
+      typeof parsed.byProperty === 'object'
+    ) {
+      const normalized: Record<string, string[]> = {};
+      for (const [propId, list] of Object.entries(parsed.byProperty)) {
+        if (Array.isArray(list)) normalized[propId] = list as string[];
+      }
+      return { version: 2, byProperty: normalized };
+    }
+    // Backward-compatible migration of legacy flat fingerprint array
+    if (Array.isArray(parsed)) {
+      const byProperty: Record<string, string[]> = {};
+      for (const fp of parsed) {
+        if (typeof fp !== 'string') continue;
+        const propId = fp.split('|')[0] || DEFAULT_PROPERTY_ID;
+        if (!byProperty[propId]) byProperty[propId] = [];
+        byProperty[propId].push(fp);
+      }
+      return { version: 2, byProperty };
+    }
+    return { version: 2, byProperty: {} };
   } catch {
-    return new Set();
+    return { version: 2, byProperty: {} };
   }
 }
 
-function saveImportedFingerprints(keys: Set<string>): void {
+function writeImportedFingerprintsStore(store: TtvcFingerprintStore): void {
   try {
-    localStorage.setItem(TTVC_IMPORTED_KEYS_STORAGE, JSON.stringify(Array.from(keys)));
+    localStorage.setItem(TTVC_IMPORTED_KEYS_STORAGE, JSON.stringify(store));
+  } catch (err: unknown) {
+    throw new LpgTtvcStorageError(
+      'Unable to save TTVC import fingerprints to local browser storage (storage quota may be exceeded).',
+      err,
+    );
+  }
+}
+
+/** Compute a deterministic signature for a specific TTVC import batch (distinct across sheets/row selections). */
+export function computeTtvcBatchSignature(request: TtvcImportRequest): string {
+  const rowTokens = request.rows
+    .map((r) =>
+      [
+        r.row_number,
+        (r.period ?? '').trim(),
+        (r.property ?? '').trim().toLowerCase(),
+        (r.category ?? '').trim().toLowerCase(),
+        (r.unit ?? '').trim().toLowerCase(),
+        r.quantity == null ? '' : String(r.quantity).trim(),
+        r.cost_lkr == null ? '' : String(r.cost_lkr).trim(),
+      ].join('~'),
+    )
+    .sort();
+  return JSON.stringify({
+    property_id: request.property_id,
+    file_name: request.file_name,
+    file_hash: request.file_hash ?? null,
+    is_matrix_format: request.is_matrix_format,
+    rows: rowTokens,
+  });
+}
+
+export function readPendingTtvcImportsStore(): TtvcPendingImportsStore {
+  try {
+    const raw = localStorage.getItem(TTVC_PENDING_IMPORTS_STORAGE_KEY);
+    if (!raw) return { version: 2, byProperty: {} };
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.byProperty &&
+      typeof parsed.byProperty === 'object'
+    ) {
+      const normalized: Record<string, PendingTtvcImportJob[]> = {};
+      for (const [propId, list] of Object.entries(parsed.byProperty)) {
+        if (!Array.isArray(list)) continue;
+        normalized[propId] = (list as Array<Partial<PendingTtvcImportJob>>)
+          .filter((item): item is PendingTtvcImportJob => Boolean(item && item.request))
+          .map((item) => {
+            const stableId = item.job_id || item.id || generateUniqueId('ttvc-pending');
+            return {
+              ...item,
+              job_id: stableId,
+              id: stableId,
+              property_id: item.property_id || propId,
+              batch_signature: item.batch_signature || computeTtvcBatchSignature(item.request),
+              sync_status: 'pending' as const,
+            };
+          });
+      }
+      return { version: 2, byProperty: normalized };
+    }
+    return { version: 2, byProperty: {} };
   } catch {
-    // Ignore quota errors
+    return { version: 2, byProperty: {} };
+  }
+}
+
+function writePendingTtvcImportsStore(store: TtvcPendingImportsStore): void {
+  try {
+    localStorage.setItem(TTVC_PENDING_IMPORTS_STORAGE_KEY, JSON.stringify(store));
+  } catch (err: unknown) {
+    throw new LpgTtvcStorageError(
+      'Unable to queue pending TTVC import in local browser storage (storage quota may be exceeded).',
+      err,
+    );
   }
 }
 
@@ -430,7 +1052,8 @@ export function validateTtvcRowsLocal(request: TtvcValidateRequest): TtvcValidat
     ? []
     : detectMissingColumnsLocal(request.headers);
 
-  const previouslyImported = loadImportedFingerprints();
+  const fpStore = readImportedFingerprintsStore();
+  const previouslyImported = new Set(fpStore.byProperty[request.property_id] ?? []);
   const seenInBatch = new Map<string, number>();
 
   const allRows: TtvcValidatedRow[] = [];
@@ -596,10 +1219,10 @@ export function validateTtvcRowsLocal(request: TtvcValidateRequest): TtvcValidat
   };
 }
 
-/** Validate parsed TTVC rows via backend API with automatic offline fallback. */
+/** Validate parsed TTVC rows via backend API (throws LpgTtvcHttpError on 4xx/5xx; falls back locally ONLY on transport errors). */
 export async function validateTtvcRows(
   request: TtvcValidateRequest,
-  isOnline: boolean = navigator.onLine,
+  isOnline: boolean = typeof navigator !== 'undefined' ? navigator.onLine : true,
 ): Promise<{ result: TtvcValidateResponse; fromBackend: boolean }> {
   if (isOnline) {
     try {
@@ -612,22 +1235,40 @@ export async function validateTtvcRows(
         const remote: TtvcValidateResponse = await res.json();
         return { result: remote, fromBackend: true };
       }
-    } catch {
-      // Fallback to local validation engine
+
+      const detail = await extractHttpErrorDetail(res, '');
+      throw buildHttpError(res.status, detail);
+    } catch (err: unknown) {
+      if (!isNetworkOrTransportError(err)) {
+        throw err;
+      }
+      // Genuine transport failure -> fall back to local validation
     }
   }
 
   return { result: validateTtvcRowsLocal(request), fromBackend: false };
 }
 
-/** Commit valid TTVC rows (skipping invalid rows) and record them in Confirmed Ledger History. */
+/**
+ * Commit valid TTVC rows with strict server-acknowledgement semantics:
+ * - Non-2xx HTTP responses (403, 422, 500, etc.) throw `LpgTtvcHttpError` immediately
+ *   with ZERO local fingerprints recorded and ZERO Confirmed Ledger entries written.
+ * - Genuine transport failures (offline / fetch TypeError / AbortError timeout) queue
+ *   the batch as `pending` in `TTVC_PENDING_IMPORTS_STORAGE_KEY` WITHOUT recording
+ *   fingerprints or prematurely confirming to the ledger, so retries are never blocked.
+ * - Upon 2xx server acknowledgement, records fingerprints, removes matching pending jobs,
+ *   and confirms accepted rows to Confirmed Ledger History exactly once (`syncStatus: 'synced'`).
+ */
 export async function importTtvcRows(params: {
   request: TtvcImportRequest;
   isOnline: boolean;
+  /** Optional stable pending job ID when retrying a queued import batch. */
+  pendingJobId?: string;
 }): Promise<TtvcImportResponse> {
-  const { request, isOnline } = params;
+  const { request, isOnline, pendingJobId } = params;
 
   let outcome: TtvcImportResponse | null = null;
+  let serverAcknowledged = false;
 
   if (isOnline) {
     try {
@@ -637,55 +1278,103 @@ export async function importTtvcRows(params: {
         body: JSON.stringify(request),
       });
       if (res.ok) {
-        outcome = await res.json();
-      } else if (res.status === 422) {
-        const errBody = await res.json().catch(() => null);
-        throw new Error(
-          typeof errBody?.detail === 'string'
-            ? errBody.detail
-            : 'No valid rows available to import.',
-        );
+        const remote: TtvcImportResponse = await res.json();
+        outcome = { ...remote, sync_status: 'synced' };
+        serverAcknowledged = true;
+      } else {
+        const detail = await extractHttpErrorDetail(res, '');
+        throw buildHttpError(res.status, detail);
       }
     } catch (err: unknown) {
-      if (
-        err instanceof Error &&
-        (err.message.includes('No valid rows') || err.message.includes('Import rejected'))
-      ) {
+      if (!isNetworkOrTransportError(err)) {
         throw err;
       }
-      // Fallback to local import below
+      // Genuine transport failure (TypeError / AbortError timeout) -> queue as pending below
     }
   }
 
-  if (!outcome) {
+  // Offline or transport timeout: queue as `pending` WITHOUT recording fingerprints or confirming to ledger
+  if (!serverAcknowledged || !outcome) {
     const localVal = validateTtvcRowsLocal(request);
     if (!request.skip_invalid && localVal.invalid_count > 0) {
-      throw new Error(`Import rejected: ${localVal.invalid_count} row(s) failed validation.`);
+      throw new LpgTtvcHttpError(
+        422,
+        `Import rejected: ${localVal.invalid_count} row(s) failed validation.`,
+      );
     }
     if (localVal.valid_count === 0) {
-      throw new Error('No valid rows available to import. Please fix the flagged errors.');
+      throw new LpgTtvcHttpError(
+        422,
+        'No valid rows available to import. Please fix the flagged errors.',
+      );
     }
-    outcome = {
-      import_job_id: `ttvc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+
+    const pendingStore = readPendingTtvcImportsStore();
+    const existingPending = pendingStore.byProperty[request.property_id] ?? [];
+
+    // If retrying an already-queued job_id while still unreachable, keep that exact job without duplicating it
+    if (pendingJobId) {
+      const existingJob = existingPending.find(
+        (j) => j.job_id === pendingJobId || j.id === pendingJobId,
+      );
+      if (existingJob) {
+        return existingJob.preview_outcome;
+      }
+    }
+
+    const stableJobId = pendingJobId || generateUniqueId('ttvc-pending');
+    const nowIso = new Date().toISOString();
+    const pendingOutcome: TtvcImportResponse = {
+      import_job_id: stableJobId,
       property_id: request.property_id,
       file_name: request.file_name,
       file_hash: request.file_hash ?? null,
-      status: 'completed',
+      status: 'pending',
+      sync_status: 'pending',
       rows_imported: localVal.valid_count,
       rows_skipped: localVal.invalid_count,
       imported_rows: localVal.valid_rows,
       skipped_rows: localVal.invalid_rows,
       error_summary: localVal.invalid_rows.flatMap((r) => r.errors),
       imported_by: request.imported_by,
-      completed_at: new Date().toISOString(),
+      completed_at: nowIso,
     };
+
+    const newJob: PendingTtvcImportJob = {
+      job_id: stableJobId,
+      id: stableJobId,
+      property_id: request.property_id,
+      batch_signature: computeTtvcBatchSignature(request),
+      request,
+      preview_outcome: pendingOutcome,
+      queued_at: nowIso,
+      sync_status: 'pending',
+    };
+
+    writePendingTtvcImportsStore({
+      version: 2,
+      byProperty: {
+        ...pendingStore.byProperty,
+        [request.property_id]: [
+          newJob,
+          ...existingPending.filter((j) => j.job_id !== stableJobId && j.id !== stableJobId),
+        ],
+      },
+    });
+
+    return pendingOutcome;
   }
 
-  // Persist fingerprints locally so subsequent offline/online checks detect already-imported rows
-  const fps = loadImportedFingerprints();
+  // Server acknowledged (`201 Created`): persist per-property fingerprints & clear ONLY this exact job_id
+  const fpStore = readImportedFingerprintsStore();
+  const previousFpSnapshot: TtvcFingerprintStore = {
+    version: 2,
+    byProperty: { ...fpStore.byProperty },
+  };
+  const propFps = new Set(fpStore.byProperty[request.property_id] ?? []);
   for (const row of outcome.imported_rows) {
     if (row.quantity != null) {
-      fps.add(
+      propFps.add(
         buildRowFingerprint(
           request.property_id,
           row.period,
@@ -696,9 +1385,56 @@ export async function importTtvcRows(params: {
       );
     }
   }
-  saveImportedFingerprints(fps);
+  writeImportedFingerprintsStore({
+    version: 2,
+    byProperty: {
+      ...fpStore.byProperty,
+      [request.property_id]: Array.from(propFps),
+    },
+  });
 
-  // Log all accepted valid rows to Confirmed Ledger History
+  // Clear ONLY the exact acknowledged job_id (never wipe other queued sheet/row batches from the same workbook)
+  const pendingStore = readPendingTtvcImportsStore();
+  const previousPendingSnapshot: TtvcPendingImportsStore = {
+    version: 2,
+    byProperty: { ...pendingStore.byProperty },
+  };
+  const propPending = pendingStore.byProperty[request.property_id] ?? [];
+  let jobIdToRemove: string | null = pendingJobId ?? null;
+
+  if (!jobIdToRemove && propPending.length > 0) {
+    const currentSignature = computeTtvcBatchSignature(request);
+    const exactMatch = propPending.find((job) => job.batch_signature === currentSignature);
+    if (exactMatch) {
+      jobIdToRemove = exactMatch.job_id;
+    }
+  }
+
+  if (jobIdToRemove && propPending.length > 0) {
+    const remaining = propPending.filter(
+      (job) => job.job_id !== jobIdToRemove && job.id !== jobIdToRemove,
+    );
+    if (remaining.length !== propPending.length) {
+      try {
+        writePendingTtvcImportsStore({
+          version: 2,
+          byProperty: {
+            ...pendingStore.byProperty,
+            [request.property_id]: remaining,
+          },
+        });
+      } catch (err: unknown) {
+        try {
+          writeImportedFingerprintsStore(previousFpSnapshot);
+        } catch {
+          // Best-effort rollback
+        }
+        throw err;
+      }
+    }
+  }
+
+  // Confirm accepted rows into Confirmed Ledger History exactly once after server acknowledgement
   const fileHash =
     outcome.file_hash || (await computeSha256(`${outcome.file_name}-${outcome.completed_at}`));
   const timestamp = outcome.completed_at || new Date().toISOString();
@@ -716,15 +1452,146 @@ export async function importTtvcRows(params: {
     submittedBy: outcome!.imported_by,
     timestamp,
     evidenceHash: fileHash,
-    syncStatus: isOnline ? 'synced' : 'queued_offline',
+    syncStatus: 'synced',
     details: {
       ...row.raw_details,
+      managed_sync: 'ttvc',
       row_number: row.row_number,
       cost_lkr: row.cost_lkr,
       import_job_id: outcome!.import_job_id,
     },
   }));
 
-  addLedgerEntries(ledgerEntries);
+  try {
+    addLedgerEntries(ledgerEntries, { throwOnStorageError: true });
+  } catch (err: unknown) {
+    try {
+      writeImportedFingerprintsStore(previousFpSnapshot);
+      writePendingTtvcImportsStore(previousPendingSnapshot);
+    } catch {
+      // Best-effort rollback
+    }
+    throw new LpgTtvcStorageError(
+      'Unable to record imported TTVC rows in Confirmed Ledger (browser storage quota may be exceeded).',
+      err,
+    );
+  }
+
   return outcome;
+}
+
+export interface TtvcSyncErrorItem {
+  jobId: string;
+  propertyId: string;
+  fileName: string;
+  status?: number;
+  message: string;
+}
+
+export interface TtvcSyncResult {
+  attempted: number;
+  synced: number;
+  failed: number;
+  errors: TtvcSyncErrorItem[];
+}
+
+/** Count locally queued TTVC import jobs awaiting server acknowledgement. */
+export function countPendingTtvcImports(propertyId?: string): number {
+  const store = readPendingTtvcImportsStore();
+  if (propertyId) {
+    return (store.byProperty[propertyId] ?? []).length;
+  }
+  return Object.values(store.byProperty).reduce((sum, list) => sum + list.length, 0);
+}
+
+let activeTtvcSyncPromise: Promise<TtvcSyncResult> | null = null;
+
+/**
+ * Ack-based replay for locally queued TTVC import jobs:
+ * - Replays each queued `PendingTtvcImportJob` individually using its stable `job_id`.
+ * - ONLY jobs that receive a `2xx` server acknowledgement are removed from the pending store,
+ *   fingerprinted, and written to Confirmed Ledger History.
+ * - Jobs that fail (HTTP 4xx/5xx or network error) remain queued intact.
+ */
+export async function syncPendingTtvcImports(
+  options: { propertyId?: string; isOnline?: boolean } = {},
+): Promise<TtvcSyncResult> {
+  const isOnline =
+    options.isOnline ?? (typeof navigator !== 'undefined' ? navigator.onLine : true);
+  if (!isOnline) {
+    return { attempted: 0, synced: 0, failed: 0, errors: [] };
+  }
+
+  if (activeTtvcSyncPromise) {
+    return activeTtvcSyncPromise;
+  }
+
+  const runSync = async (): Promise<TtvcSyncResult> => {
+    const initialStore = readPendingTtvcImportsStore();
+    const targetProperties = options.propertyId
+      ? [options.propertyId]
+      : Object.keys(initialStore.byProperty);
+
+    const pendingJobs: PendingTtvcImportJob[] = [];
+    for (const propId of targetProperties) {
+      const list = initialStore.byProperty[propId] ?? [];
+      pendingJobs.push(
+        ...[...list].sort((a, b) => a.queued_at.localeCompare(b.queued_at)),
+      );
+    }
+
+    if (pendingJobs.length === 0) {
+      return { attempted: 0, synced: 0, failed: 0, errors: [] };
+    }
+
+    let synced = 0;
+    let failed = 0;
+    const errors: TtvcSyncErrorItem[] = [];
+
+    for (const job of pendingJobs) {
+      try {
+        const outcome = await importTtvcRows({
+          request: job.request,
+          isOnline: true,
+          pendingJobId: job.job_id,
+        });
+        if (outcome.sync_status === 'synced') {
+          synced += 1;
+        } else {
+          failed += 1;
+          errors.push({
+            jobId: job.job_id,
+            propertyId: job.property_id,
+            fileName: job.request.file_name,
+            message: 'Server unreachable; import batch remains queued.',
+          });
+        }
+      } catch (err: unknown) {
+        failed += 1;
+        errors.push({
+          jobId: job.job_id,
+          propertyId: job.property_id,
+          fileName: job.request.file_name,
+          status: err instanceof LpgTtvcHttpError ? err.status : undefined,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unable to sync pending TTVC import batch.',
+        });
+      }
+    }
+
+    return {
+      attempted: pendingJobs.length,
+      synced,
+      failed,
+      errors,
+    };
+  };
+
+  activeTtvcSyncPromise = runSync().finally(() => {
+    activeTtvcSyncPromise = null;
+  });
+
+  return activeTtvcSyncPromise;
 }

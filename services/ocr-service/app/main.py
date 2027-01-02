@@ -41,6 +41,13 @@ OPENAPI_TAGS = [
         ),
     },
     {
+        "name": "Email Ingestion",
+        "description": (
+            "Inbound utility bill email webhook and `.eml` upload ingestion with "
+            "SHA-256 deduplication, bill-type classification, and mandatory HITL review queue."
+        ),
+    },
+    {
         "name": "Partner API",
         "description": (
             "Read-only, `X-API-Key`-protected endpoints for external sustainability "

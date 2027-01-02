@@ -915,6 +915,362 @@
         }
       }
     },
+    "/api/v1/ingest/email": {
+      "post": {
+        "tags": [
+          "Email Ingestion"
+        ],
+        "summary": "Ingest utility bill email webhook payload",
+        "description": "Authenticated (`X-Webhook-Secret`) JSON webhook endpoint. Enforces pre-decode size and attachment count bounds, verifies magic-byte media formats (PDF/JPG/PNG), persists original attachment evidence atomically, computes SHA-256 hashes, and queues new bills in `pending_review` state (never auto-confirmed).",
+        "operationId": "ingest_email_webhook_api_v1_ingest_email_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$defs": {
+                  "EmailAttachmentInput": {
+                    "properties": {
+                      "file_name": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1,
+                        "title": "File Name",
+                        "examples": [
+                          "ceb_bill_2026_10.pdf"
+                        ]
+                      },
+                      "content_type": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 128
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Content Type",
+                        "examples": [
+                          "application/pdf"
+                        ]
+                      },
+                      "content_base64": {
+                        "type": "string",
+                        "minLength": 1,
+                        "title": "Content Base64",
+                        "description": "Base64-encoded attachment bytes (PDF, JPG, or PNG)."
+                      }
+                    },
+                    "type": "object",
+                    "required": [
+                      "file_name",
+                      "content_base64"
+                    ],
+                    "title": "EmailAttachmentInput",
+                    "description": "Single base64-encoded email attachment in a webhook payload."
+                  }
+                },
+                "properties": {
+                  "property_id": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "title": "Property Id",
+                    "description": "Explicit authorized target property identifier (no hardcoded default).",
+                    "examples": [
+                      "prop-yala-001"
+                    ]
+                  },
+                  "sender": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 3,
+                    "title": "Sender",
+                    "examples": [
+                      "ebill@ceb.lk"
+                    ]
+                  },
+                  "subject": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "minLength": 1,
+                    "title": "Subject",
+                    "examples": [
+                      "CEB Monthly Electricity e-Bill - October 2026"
+                    ]
+                  },
+                  "body": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 20000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Body",
+                    "description": "Plain-text email body used to assist bill type classification.",
+                    "default": ""
+                  },
+                  "received_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "title": "Received At"
+                  },
+                  "attachments": {
+                    "items": {
+                      "$ref": "#/$defs/EmailAttachmentInput"
+                    },
+                    "type": "array",
+                    "minItems": 1,
+                    "title": "Attachments",
+                    "description": "One or more PDF/JPG/PNG bill attachments."
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "property_id",
+                  "sender",
+                  "subject",
+                  "attachments"
+                ],
+                "title": "EmailIngestRequest",
+                "description": "Structured JSON webhook payload representing an incoming utility bill email."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailIngestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid `X-Webhook-Secret` header."
+          },
+          "403": {
+            "description": "Webhook is not authorized for the target property."
+          },
+          "413": {
+            "description": "Message or attachment exceeds size bounds."
+          },
+          "415": {
+            "description": "Unsupported or mismatched attachment media type."
+          },
+          "503": {
+            "description": "Webhook auth unconfigured or evidence storage failed."
+          }
+        },
+        "security": [
+          {
+            "EmailWebhookSecret": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ingest/email/eml": {
+      "post": {
+        "tags": [
+          "Email Ingestion"
+        ],
+        "summary": "Ingest raw .eml email file upload",
+        "description": "Authenticated (`X-Webhook-Secret`) RFC-822 `.eml` intake endpoint. Streams up to the whole-message limit before parsing, validates attachment counts and media signatures, persists original attachment evidence atomically, and queues attachments as `pending_review`.",
+        "operationId": "ingest_eml_file_api_v1_ingest_email_eml_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_ingest_eml_file_api_v1_ingest_email_eml_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailIngestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid `X-Webhook-Secret` header."
+          },
+          "403": {
+            "description": "Webhook is not authorized for the target property."
+          },
+          "413": {
+            "description": "Uploaded `.eml` exceeds size bounds."
+          },
+          "415": {
+            "description": "Unsupported or mismatched attachment media type."
+          },
+          "503": {
+            "description": "Webhook auth unconfigured or evidence storage failed."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "EmailWebhookSecret": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ingest/email/records": {
+      "get": {
+        "tags": [
+          "Email Ingestion"
+        ],
+        "summary": "List ingested email bill intake records",
+        "description": "Returns ingested email bill records ordered newest first, strictly scoped to the authenticated caller's authorized property memberships even when `property_id` is omitted.",
+        "operationId": "list_ingested_email_records_api_v1_ingest_email_records_get",
+        "parameters": [
+          {
+            "name": "property_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional property ID filter (must be within authenticated memberships).",
+              "title": "Property Id"
+            },
+            "description": "Optional property ID filter (must be within authenticated memberships)."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/EmailIngestStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by intake status (e.g. `pending_review`).",
+              "title": "Status"
+            },
+            "description": "Filter by intake status (e.g. `pending_review`)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EmailIngestRecord"
+                  },
+                  "title": "Response List Ingested Email Records Api V1 Ingest Email Records Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Caller is not authorized for the requested property."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ingest/email/records/{record_id}/evidence": {
+      "get": {
+        "tags": [
+          "Email Ingestion"
+        ],
+        "summary": "Retrieve persisted original attachment evidence for an intake record",
+        "description": "Returns the exact persisted original attachment bytes and MIME type for an email intake record, strictly enforcing the authenticated caller's property memberships.",
+        "operationId": "get_ingested_email_evidence_api_v1_ingest_email_records__record_id__evidence_get",
+        "parameters": [
+          {
+            "name": "record_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Record Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original attachment bytes.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/pdf": {},
+              "image/png": {},
+              "image/jpeg": {}
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Caller is not authorized for the record's property."
+          },
+          "404": {
+            "description": "Record or evidence blob not found."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/": {
       "get": {
         "tags": [
@@ -976,6 +1332,29 @@
           "file"
         ],
         "title": "Body_extract_bill_api_v1_ocr_extract_post"
+      },
+      "Body_ingest_eml_file_api_v1_ingest_email_eml_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "Raw .eml email file containing bill attachments."
+          },
+          "property_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Property Id",
+            "description": "Explicit authorized target property identifier (no hardcoded default)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "property_id"
+        ],
+        "title": "Body_ingest_eml_file_api_v1_ingest_email_eml_post"
       },
       "BoundingBox": {
         "properties": {
@@ -1099,6 +1478,17 @@
         "title": "ConfirmedFieldUpdate",
         "description": "Human correction or confirmation for a single extracted field."
       },
+      "DetectedBillType": {
+        "type": "string",
+        "enum": [
+          "electricity",
+          "water",
+          "lpg",
+          "fuel"
+        ],
+        "title": "DetectedBillType",
+        "description": "Supported utility bill categories inferred from email content and attachments."
+      },
       "DocumentType": {
         "type": "string",
         "enum": [
@@ -1193,6 +1583,171 @@
         ],
         "title": "DraftExtractionResult",
         "description": "Draft extraction response returned to R3 Representative for review.\n\nNo unconfirmed OCR value enters the reporting database."
+      },
+      "EmailIngestRecord": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "property_id": {
+            "type": "string",
+            "title": "Property Id"
+          },
+          "sender": {
+            "type": "string",
+            "title": "Sender"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Received At"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "content_type": {
+            "type": "string",
+            "title": "Content Type"
+          },
+          "file_size_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "File Size Bytes"
+          },
+          "file_hash": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "File Hash",
+            "description": "SHA-256 hex digest."
+          },
+          "evidence_ref": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Evidence Ref",
+            "description": "Retrievable reference to the persisted original attachment bytes."
+          },
+          "detected_bill_type": {
+            "$ref": "#/components/schemas/DetectedBillType"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EmailIngestStatus",
+            "default": "pending_review"
+          },
+          "is_duplicate": {
+            "type": "boolean",
+            "title": "Is Duplicate",
+            "default": false
+          },
+          "duplicate_of_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Of Id"
+          },
+          "requires_human_confirmation": {
+            "type": "boolean",
+            "title": "Requires Human Confirmation",
+            "description": "Always true under Project Arrow HITL policy \u2014 never auto-confirmed.",
+            "default": true
+          },
+          "ingested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Ingested At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "property_id",
+          "sender",
+          "subject",
+          "received_at",
+          "file_name",
+          "content_type",
+          "file_size_bytes",
+          "file_hash",
+          "evidence_ref",
+          "detected_bill_type"
+        ],
+        "title": "EmailIngestRecord",
+        "description": "Persisted email bill intake record queued for mandatory human review."
+      },
+      "EmailIngestResponse": {
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "title": "Property Id"
+          },
+          "sender": {
+            "type": "string",
+            "title": "Sender"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EmailIngestStatus"
+          },
+          "ingested_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Ingested Count"
+          },
+          "duplicate_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Duplicate Count"
+          },
+          "requires_human_confirmation": {
+            "type": "boolean",
+            "title": "Requires Human Confirmation",
+            "default": true
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/EmailIngestRecord"
+            },
+            "type": "array",
+            "title": "Records"
+          }
+        },
+        "type": "object",
+        "required": [
+          "property_id",
+          "sender",
+          "subject",
+          "status",
+          "ingested_count",
+          "duplicate_count",
+          "records"
+        ],
+        "title": "EmailIngestResponse",
+        "description": "Response returned by POST /api/v1/ingest/email and /api/v1/ingest/email/eml."
+      },
+      "EmailIngestStatus": {
+        "type": "string",
+        "enum": [
+          "pending_review",
+          "duplicate",
+          "confirmed",
+          "rejected"
+        ],
+        "title": "EmailIngestStatus",
+        "description": "Intake status for an ingested email bill attachment (HITL enforced)."
       },
       "ExtractedField": {
         "properties": {
@@ -3783,6 +4338,12 @@
         "description": "Partner integration API key supplied in the `X-API-Key` request header.",
         "in": "header",
         "name": "X-API-Key"
+      },
+      "EmailWebhookSecret": {
+        "type": "apiKey",
+        "description": "Shared secret supplied by the inbound mail webhook in `X-Webhook-Secret`.",
+        "in": "header",
+        "name": "X-Webhook-Secret"
       }
     }
   },
@@ -3806,6 +4367,10 @@
     {
       "name": "LPG & TTVC",
       "description": "LPG cylinder refill tracking with automatic weight calculation and TTVC Resource Efficiency Excel workbook validation and import."
+    },
+    {
+      "name": "Email Ingestion",
+      "description": "Inbound utility bill email webhook and `.eml` upload ingestion with SHA-256 deduplication, bill-type classification, and mandatory HITL review queue."
     },
     {
       "name": "Partner API",

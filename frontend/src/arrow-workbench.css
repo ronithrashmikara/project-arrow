@@ -1,0 +1,187 @@
+
+/* Project Arrow responsive workbench layout */
+
+.arrow-workbench {
+  min-width: 0;
+  max-width: 100%;
+  container-type: inline-size;
+}
+
+.arrow-workbench .panel {
+  min-width: 0;
+  max-width: 100%;
+  padding: clamp(14px, 2vw, 24px);
+}
+
+.arrow-workbench .panel > p {
+  margin-block: 10px 14px;
+  overflow-wrap: anywhere;
+}
+
+/* Consistent input grids */
+
+.arrow-workbench .form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: end;
+  margin-block: 16px;
+}
+
+.arrow-workbench .filters {
+  display: grid;
+  grid-template-columns:
+    repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 16px;
+  margin-block: 16px;
+}
+
+/* Labels above controls, including non-form components */
+
+.arrow-workbench .panel label:has(
+  > :is(
+    select,
+    textarea,
+    input:not([type="checkbox"]):not([type="radio"])
+  )
+) {
+  display: grid;
+  gap: 7px;
+  align-content: start;
+  min-width: 0;
+  width: 100%;
+  font-size: 14px;
+  color: var(--soft-sea-glass);
+}
+
+.arrow-workbench .panel label > :is(
+  select,
+  textarea,
+  input:not([type="checkbox"]):not([type="radio"])
+) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.arrow-workbench .form-grid > div {
+  min-width: 0;
+}
+
+.arrow-workbench .form-grid > div:has(> button) {
+  align-self: end;
+}
+
+.arrow-workbench .form-grid > div > button {
+  min-height: 44px;
+  width: 100%;
+}
+
+/* File uploads */
+
+.arrow-workbench .panel input[type="file"] {
+  padding: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arrow-workbench input[type="file"]::file-selector-button {
+  padding: 6px 10px;
+  margin-inline-end: 8px;
+  border: 1px solid var(--misty-blue-teal);
+  border-radius: 6px;
+  background: var(--forest-shadow);
+  color: var(--white-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Aligned navigation and pagination buttons */
+
+.arrow-workbench :is(.row-actions, .page-actions) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.arrow-workbench .panel :is(.row-actions, .page-actions) {
+  margin-block: 14px;
+}
+
+.arrow-workbench :is(button, .action-link) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.arrow-workbench .row-actions > button.primary {
+  margin-top: 0;
+}
+
+.arrow-workbench button.action-primary {
+  background: var(--electric-emerald);
+  border-color: var(--electric-emerald);
+  color: var(--midnight-jungle);
+}
+
+/* Prevent overflow */
+
+.arrow-workbench .status {
+  white-space: normal;
+  max-width: 100%;
+}
+
+.arrow-workbench .table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.arrow-workbench .table-scroll :is(td, th, details) {
+  overflow-wrap: anywhere;
+}
+
+.arrow-workbench .table-scroll select {
+  width: 100%;
+  min-width: 0;
+  max-width: min(24rem, 65vw);
+}
+
+.arrow-workbench .record-details {
+  margin-block: 14px;
+}
+
+/* Separation between preview sections */
+
+.arrow-workbench #arrow-factor-preview:not([hidden]),
+.arrow-workbench #arrow-biomass-preview:not([hidden]) {
+  margin-top: 18px;
+}
+
+.arrow-workbench [aria-label="Preview calculation"] {
+  margin-top: 18px;
+}
+
+/* Tablet layout */
+
+@container (max-width: 850px) {
+  .arrow-workbench .form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Mobile layout */
+
+@container (max-width: 540px) {
+  .arrow-workbench .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .arrow-workbench .form-grid > div > button {
+    width: 100%;
+  }
+}

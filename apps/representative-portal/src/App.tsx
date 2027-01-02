@@ -6,6 +6,7 @@ import { QueueDrawer } from './components/QueueDrawer';
 import { ManualEntryForm } from './components/ManualEntryForm';
 import { ExcelImport } from './components/ExcelImport';
 import { LedgerHistory } from './components/LedgerHistory';
+import { WaterMetersModule } from './components/WaterMetersModule';
 import {
   DraftExtractionResult,
   HumanConfirmationResponse,
@@ -27,12 +28,13 @@ import {
   Camera,
   CheckCircle2,
   ClipboardEdit,
+  Droplets,
   FileSpreadsheet,
   History,
   PlusCircle,
 } from 'lucide-react';
 
-type ActiveTab = 'ocr' | 'manual' | 'excel' | 'ledger';
+type ActiveTab = 'ocr' | 'water' | 'manual' | 'excel' | 'ledger';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('ocr');
@@ -153,6 +155,7 @@ export const App: React.FC = () => {
 
   const navTabs: { id: ActiveTab; label: string; icon: React.ElementType; badge?: number }[] = [
     { id: 'ocr', label: 'Bill Scan & OCR', icon: Camera },
+    { id: 'water', label: 'Water Meters', icon: Droplets },
     { id: 'manual', label: 'Manual & Scope 3 Entry', icon: ClipboardEdit },
     { id: 'excel', label: 'TTVC Excel Import', icon: FileSpreadsheet },
     { id: 'ledger', label: 'Confirmed Ledger History', icon: History, badge: ledgerEntries.length },
@@ -288,6 +291,12 @@ export const App: React.FC = () => {
               </div>
             )}
           </>
+        )}
+
+        {activeTab === 'water' && (
+          <div className="animate-in fade-in duration-200">
+            <WaterMetersModule isOnline={isOnline} />
+          </div>
         )}
 
         {activeTab === 'manual' && (

@@ -201,7 +201,7 @@ USING (
           AND u.is_active IS TRUE
           AND u.role = 'representative'
           AND pu.role = 'representative'
-          AND pu.property_id::text = "manual_activity_entries"."property_id"::text
+          AND pu.property_id::text = "manual_activity_entries"."property_uuid"::text
     )
 );
 

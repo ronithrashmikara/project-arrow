@@ -19,7 +19,13 @@ CREATE POLICY shared_reference_read
 ON public."districts"
 FOR SELECT
 TO arrow_local_rls_reader
-USING (true);
+USING (EXISTS (
+    SELECT 1 FROM public.users u
+    JOIN public.property_users pu ON pu.user_id = u.id
+    WHERE u.auth_user_id::text = NULLIF(current_setting('app.current_user_id', true), '')
+      AND u.is_active IS TRUE
+      AND u.role = 'representative' AND pu.role = 'representative'
+));
 
 ALTER TABLE public."emission_factors" ENABLE ROW LEVEL SECURITY;
 
@@ -29,7 +35,13 @@ CREATE POLICY shared_reference_read
 ON public."emission_factors"
 FOR SELECT
 TO arrow_local_rls_reader
-USING (true);
+USING (EXISTS (
+    SELECT 1 FROM public.users u
+    JOIN public.property_users pu ON pu.user_id = u.id
+    WHERE u.auth_user_id::text = NULLIF(current_setting('app.current_user_id', true), '')
+      AND u.is_active IS TRUE
+      AND u.role = 'representative' AND pu.role = 'representative'
+));
 
 ALTER TABLE public."factor_versions" ENABLE ROW LEVEL SECURITY;
 
@@ -39,7 +51,13 @@ CREATE POLICY shared_reference_read
 ON public."factor_versions"
 FOR SELECT
 TO arrow_local_rls_reader
-USING (true);
+USING (EXISTS (
+    SELECT 1 FROM public.users u
+    JOIN public.property_users pu ON pu.user_id = u.id
+    WHERE u.auth_user_id::text = NULLIF(current_setting('app.current_user_id', true), '')
+      AND u.is_active IS TRUE
+      AND u.role = 'representative' AND pu.role = 'representative'
+));
 
 ALTER TABLE public."food_categories" ENABLE ROW LEVEL SECURITY;
 
@@ -49,7 +67,13 @@ CREATE POLICY shared_reference_read
 ON public."food_categories"
 FOR SELECT
 TO arrow_local_rls_reader
-USING (true);
+USING (EXISTS (
+    SELECT 1 FROM public.users u
+    JOIN public.property_users pu ON pu.user_id = u.id
+    WHERE u.auth_user_id::text = NULLIF(current_setting('app.current_user_id', true), '')
+      AND u.is_active IS TRUE
+      AND u.role = 'representative' AND pu.role = 'representative'
+));
 
 ALTER TABLE public."sltda_categories" ENABLE ROW LEVEL SECURITY;
 
@@ -59,7 +83,13 @@ CREATE POLICY shared_reference_read
 ON public."sltda_categories"
 FOR SELECT
 TO arrow_local_rls_reader
-USING (true);
+USING (EXISTS (
+    SELECT 1 FROM public.users u
+    JOIN public.property_users pu ON pu.user_id = u.id
+    WHERE u.auth_user_id::text = NULLIF(current_setting('app.current_user_id', true), '')
+      AND u.is_active IS TRUE
+      AND u.role = 'representative' AND pu.role = 'representative'
+));
 
 ALTER TABLE public."terms_versions" ENABLE ROW LEVEL SECURITY;
 
@@ -69,7 +99,13 @@ CREATE POLICY shared_reference_read
 ON public."terms_versions"
 FOR SELECT
 TO arrow_local_rls_reader
-USING (true);
+USING (EXISTS (
+    SELECT 1 FROM public.users u
+    JOIN public.property_users pu ON pu.user_id = u.id
+    WHERE u.auth_user_id::text = NULLIF(current_setting('app.current_user_id', true), '')
+      AND u.is_active IS TRUE
+      AND u.role = 'representative' AND pu.role = 'representative'
+));
 
 ALTER TABLE public.consents ENABLE ROW LEVEL SECURITY;
 

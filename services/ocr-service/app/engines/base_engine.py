@@ -21,6 +21,18 @@ import numpy as np
 from app.schemas.ocr import ExtractedField
 
 
+class OCREngineUnavailableError(RuntimeError):
+    """Raised when required ML OCR dependencies/models are unavailable at runtime."""
+
+    def __init__(
+        self,
+        message: str,
+        missing_dependencies: Optional[List[str]] = None,
+    ) -> None:
+        super().__init__(message)
+        self.missing_dependencies: List[str] = list(missing_dependencies or [])
+
+
 class BaseOCREngine(ABC):
     """Lifecycle contract common to all OCR engine wrappers."""
 

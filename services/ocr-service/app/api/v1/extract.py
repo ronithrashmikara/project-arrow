@@ -6,6 +6,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 
 from app.api.deps import DraftReaderDep, DraftWriterDep, OCRRouterDep
 from app.config import settings
+from app.engines.base_engine import OCREngineUnavailableError
 from app.extraction.field_parser import field_parser, resolve_document_type
 from app.preprocessing.pipeline import default_pipeline
 from app.schemas.ocr import (
@@ -77,8 +78,17 @@ async def extract_bill(
     # 5. Dual OCR Engine Routing
     try:
         extracted_tokens = router_svc.route_document(preprocessed.enhanced_image)
+    except OCREngineUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": "ocr_engines_unavailable",
+                "message": str(exc),
+                "missing_dependencies": exc.missing_dependencies,
+            },
+        )
     except Exception as exc:
-        # If engines fail (e.g. missing weights in lightweight env), fail gracefully
+        # If engines fail unexpectedly, return a clean structured error
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"OCR engine inference error: {str(exc)}",

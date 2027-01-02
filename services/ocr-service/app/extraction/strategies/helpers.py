@@ -81,7 +81,9 @@ class FieldBuilder:
         bbox = token.bounding_box if token else None
         char_confs = token.char_confidences if token else []
 
+        has_uncertain_char = any(cc.is_low_confidence for cc in char_confs)
         is_low = (conf < self.confidence_threshold) or (norm is None and is_numeric)
+        needs_review = is_low or bool(is_hw) or has_uncertain_char
 
         return ExtractedField(
             field_name=name,
@@ -90,7 +92,7 @@ class FieldBuilder:
             unit=unit,
             confidence=round(conf, 4),
             is_low_confidence=is_low,
-            needs_review=is_low,
+            needs_review=needs_review,
             is_handwritten=is_hw,
             engine=engine,
             bounding_box=bbox,

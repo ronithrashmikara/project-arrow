@@ -34,7 +34,7 @@ LPG_TTVC_DEMO_MODE_ENV = "LPG_TTVC_DEMO_MODE"
 LPG_TTVC_DEMO_PROPERTY_ID_ENV = "LPG_TTVC_DEMO_PROPERTY_ID"
 _PERIOD_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?$")
 
-router = APIRouter(tags=["LPG & TTVC Import"])
+router = APIRouter(tags=["LPG & TTVC"])
 
 
 @dataclass(frozen=True)
@@ -178,7 +178,11 @@ LpgTtvcRepoDep = Annotated[LpgTtvcRepositoryProtocol, Depends(get_lpg_ttvc_repos
 LpgTtvcAuthDep = Annotated[AuthenticatedPropertyContext, Depends(get_lpg_ttvc_auth_context)]
 
 
-@router.get("/lpg/entries", response_model=List[LpgEntryResponse])
+@router.get(
+    "/lpg/entries",
+    response_model=List[LpgEntryResponse],
+    summary="List LPG cylinder refill entries",
+)
 def list_lpg_entries(
     repo: LpgTtvcRepoDep,
     auth: LpgTtvcAuthDep,
@@ -216,7 +220,12 @@ def list_lpg_entries(
         ) from exc
 
 
-@router.post("/lpg/entries", response_model=LpgEntryResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/lpg/entries",
+    response_model=LpgEntryResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Record an LPG cylinder refill entry",
+)
 def create_lpg_entry(
     payload: LpgEntryCreate,
     repo: LpgTtvcRepoDep,
@@ -283,7 +292,11 @@ def create_lpg_entry(
         ) from exc
 
 
-@router.post("/ttvc/validate", response_model=TtvcValidateResponse)
+@router.post(
+    "/ttvc/validate",
+    response_model=TtvcValidateResponse,
+    summary="Validate parsed TTVC workbook rows",
+)
 def validate_ttvc_import(
     payload: TtvcValidateRequest,
     repo: LpgTtvcRepoDep,
@@ -305,7 +318,12 @@ def validate_ttvc_import(
         ) from exc
 
 
-@router.post("/ttvc/import", response_model=TtvcImportResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/ttvc/import",
+    response_model=TtvcImportResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Commit validated TTVC workbook rows",
+)
 def commit_ttvc_import(
     payload: TtvcImportRequest,
     repo: LpgTtvcRepoDep,

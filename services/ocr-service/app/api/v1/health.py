@@ -8,7 +8,11 @@ from app.config import settings
 router = APIRouter(tags=["Health"])
 
 
-@router.get("/health", response_model=Dict[str, Any])
+@router.get(
+    "/health",
+    response_model=Dict[str, Any],
+    summary="Service health and readiness check",
+)
 async def health_check():
     """Readiness and liveness probe for the OCR microservice."""
     return {

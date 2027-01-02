@@ -29,7 +29,7 @@ SCOPE3_DEMO_MODE_ENV = "SCOPE3_DEMO_MODE"
 SCOPE3_DEMO_PROPERTY_ID_ENV = "SCOPE3_DEMO_PROPERTY_ID"
 _PERIOD_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?$")
 
-router = APIRouter(prefix="/scope3", tags=["Scope 3 Capture"])
+router = APIRouter(prefix="/scope3", tags=["Scope 3"])
 
 
 @dataclass(frozen=True)

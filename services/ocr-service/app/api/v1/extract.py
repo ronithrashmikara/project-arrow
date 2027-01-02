@@ -14,7 +14,7 @@ from app.schemas.ocr import (
     ExtractionStatus,
 )
 
-router = APIRouter(prefix="/ocr", tags=["OCR Extraction"])
+router = APIRouter(prefix="/ocr", tags=["OCR & Bills"])
 
 
 @router.post(

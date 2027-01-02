@@ -16,7 +16,7 @@ from app.schemas.ocr import (
     HumanConfirmationResponse,
 )
 
-router = APIRouter(prefix="/ocr", tags=["HITL Confirmation"])
+router = APIRouter(prefix="/ocr", tags=["OCR & Bills"])
 
 
 @router.post(

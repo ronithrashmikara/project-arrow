@@ -4,14 +4,19 @@
  * so no external package is required.
  */
 
-export interface ParsedSpreadsheet {
+export interface ParsedSheetData {
   sheetName: string;
   headers: string[];
   rows: Record<string, string>[];
   matrix: string[][];
 }
 
-/** Parse a .csv or .xlsx File into headers and row objects. */
+export interface ParsedSpreadsheet extends ParsedSheetData {
+  /** All worksheets parsed from the workbook in tab order (1 entry for .csv). */
+  sheets: ParsedSheetData[];
+}
+
+/** Parse a .csv or .xlsx File into all worksheets plus primary headers/rows/matrix. */
 export async function parseSpreadsheetFile(file: File): Promise<ParsedSpreadsheet> {
   const lowerName = file.name.toLowerCase();
   if (lowerName.endsWith('.csv')) {
@@ -74,11 +79,16 @@ function parseCsvText(text: string, fileName: string): ParsedSpreadsheet {
   currentRow.push(currentCell.trim());
   if (currentRow.some((c) => c !== '')) matrix.push(currentRow);
 
-  return matrixToParsedSpreadsheet(matrix, fileName.replace(/\.csv$/i, ''));
+  if (matrix.length < 2) {
+    throw new Error('The uploaded file must contain a header row and at least one data row.');
+  }
+
+  const sheet = matrixToSheetData(matrix, fileName.replace(/\.csv$/i, ''));
+  return { ...sheet, sheets: [sheet] };
 }
 
 // ---------------------------------------------------------------------------
-// XLSX Parser (ZIP Central Directory + XML)
+// XLSX Parser (ZIP Central Directory + Multi-Sheet XML)
 // ---------------------------------------------------------------------------
 
 interface ZipEntry {
@@ -89,7 +99,6 @@ interface ZipEntry {
 }
 
 function readZipCentralDirectory(view: DataView, bytes: Uint8Array): Map<string, ZipEntry> {
-  // Locate End of Central Directory signature 0x06054b50 from the end
   let eocdOffset = -1;
   const minOffset = Math.max(0, bytes.length - 65557);
   for (let i = bytes.length - 22; i >= minOffset; i--) {
@@ -150,7 +159,9 @@ async function extractZipEntryText(
   }
   if (entry.compressionMethod === 8) {
     if (typeof DecompressionStream === 'undefined') {
-      throw new Error('Browser does not support DecompressionStream for .xlsx files. Please upload .csv instead.');
+      throw new Error(
+        'Browser does not support DecompressionStream for .xlsx files. Please upload .csv instead.',
+      );
     }
     const ds = new DecompressionStream('deflate-raw');
     const stream = new Blob([compressed]).stream().pipeThrough(ds);
@@ -166,6 +177,56 @@ function colRefToIndex(ref: string): number {
     index = index * 26 + (letters.charCodeAt(i) - 64);
   }
   return Math.max(0, index - 1);
+}
+
+function normalizeWorksheetPath(target: string): string {
+  const cleaned = target.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (cleaned.startsWith('xl/')) return cleaned;
+  return `xl/${cleaned}`;
+}
+
+function parseWorksheetXmlToMatrix(
+  sheetXml: string,
+  domParser: DOMParser,
+  sharedStrings: string[],
+): string[][] {
+  const sheetDoc = domParser.parseFromString(sheetXml, 'application/xml');
+  const rowNodes = Array.from(sheetDoc.getElementsByTagName('row'));
+
+  const matrix: string[][] = [];
+  for (const rowNode of rowNodes) {
+    const rowArr: string[] = [];
+    const cells = Array.from(rowNode.getElementsByTagName('c'));
+    for (const cell of cells) {
+      const ref = cell.getAttribute('r') || '';
+      const colIdx = ref ? colRefToIndex(ref) : rowArr.length;
+      const cellType = cell.getAttribute('t');
+      let value = '';
+
+      if (cellType === 'inlineStr') {
+        const tNodes = Array.from(cell.getElementsByTagName('t'));
+        value = tNodes.map((t) => t.textContent || '').join('');
+      } else {
+        const v = cell.getElementsByTagName('v')[0]?.textContent || '';
+        if (cellType === 's') {
+          const idx = parseInt(v, 10);
+          value =
+            Number.isFinite(idx) && sharedStrings[idx] !== undefined ? sharedStrings[idx] : v;
+        } else {
+          value = v;
+        }
+      }
+
+      while (rowArr.length <= colIdx) rowArr.push('');
+      rowArr[colIdx] = value.trim();
+    }
+
+    if (rowArr.some((c) => c !== '')) {
+      matrix.push(rowArr);
+    }
+  }
+
+  return matrix;
 }
 
 async function parseXlsxBuffer(buffer: ArrayBuffer): Promise<ParsedSpreadsheet> {
@@ -187,68 +248,84 @@ async function parseXlsxBuffer(buffer: ArrayBuffer): Promise<ParsedSpreadsheet> 
     }
   }
 
-  // 2. Find first worksheet name & path
-  let sheetName = 'Sheet1';
+  // 2. Map relationship IDs (rId -> xl/worksheets/sheetN.xml) from xl/_rels/workbook.xml.rels
+  const relsMap = new Map<string, string>();
+  const relsEntry = entries.get('xl/_rels/workbook.xml.rels');
+  if (relsEntry) {
+    const relsXml = await extractZipEntryText(view, bytes, relsEntry);
+    const relsDoc = domParser.parseFromString(relsXml, 'application/xml');
+    const relNodes = Array.from(relsDoc.getElementsByTagName('Relationship'));
+    for (const rel of relNodes) {
+      const id = rel.getAttribute('Id');
+      const target = rel.getAttribute('Target');
+      if (id && target) {
+        relsMap.set(id, normalizeWorksheetPath(target));
+      }
+    }
+  }
+
+  // 3. Discover all worksheets in workbook tab order
+  const sheetTargets: { name: string; entry: ZipEntry }[] = [];
   const wbEntry = entries.get('xl/workbook.xml');
   if (wbEntry) {
     const wbXml = await extractZipEntryText(view, bytes, wbEntry);
     const wbDoc = domParser.parseFromString(wbXml, 'application/xml');
-    const firstSheet = wbDoc.getElementsByTagName('sheet')[0];
-    if (firstSheet?.getAttribute('name')) {
-      sheetName = firstSheet.getAttribute('name') || 'Sheet1';
-    }
-  }
+    const sheetNodes = Array.from(wbDoc.getElementsByTagName('sheet'));
 
-  const sheetEntry =
-    entries.get('xl/worksheets/sheet1.xml') ||
-    Array.from(entries.values()).find((e) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(e.name));
-
-  if (!sheetEntry) {
-    throw new Error('No worksheet found inside the .xlsx workbook.');
-  }
-
-  const sheetXml = await extractZipEntryText(view, bytes, sheetEntry);
-  const sheetDoc = domParser.parseFromString(sheetXml, 'application/xml');
-  const rowNodes = Array.from(sheetDoc.getElementsByTagName('row'));
-
-  const matrix: string[][] = [];
-  for (const rowNode of rowNodes) {
-    const rowArr: string[] = [];
-    const cells = Array.from(rowNode.getElementsByTagName('c'));
-    for (const cell of cells) {
-      const ref = cell.getAttribute('r') || '';
-      const colIdx = ref ? colRefToIndex(ref) : rowArr.length;
-      const cellType = cell.getAttribute('t');
-      let value = '';
-
-      if (cellType === 'inlineStr') {
-        const t = cell.getElementsByTagName('t')[0];
-        value = t?.textContent || '';
-      } else {
-        const v = cell.getElementsByTagName('v')[0]?.textContent || '';
-        if (cellType === 's') {
-          const idx = parseInt(v, 10);
-          value = Number.isFinite(idx) && sharedStrings[idx] !== undefined ? sharedStrings[idx] : v;
-        } else {
-          value = v;
-        }
+    sheetNodes.forEach((node, idx) => {
+      const name = (node.getAttribute('name') || `Sheet${idx + 1}`).trim();
+      const relId =
+        node.getAttribute('r:id') ||
+        node.getAttributeNS(
+          'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+          'id',
+        ) ||
+        '';
+      const resolvedPath = relId ? relsMap.get(relId) : undefined;
+      const entry =
+        (resolvedPath ? entries.get(resolvedPath) : undefined) ||
+        entries.get(`xl/worksheets/sheet${idx + 1}.xml`);
+      if (entry) {
+        sheetTargets.push({ name, entry });
       }
-
-      while (rowArr.length <= colIdx) rowArr.push('');
-      rowArr[colIdx] = value.trim();
-    }
-
-    if (rowArr.some((c) => c !== '')) {
-      matrix.push(rowArr);
-    }
+    });
   }
 
-  return matrixToParsedSpreadsheet(matrix, sheetName);
+  // Fallback: enumerate xl/worksheets/sheet*.xml directly if workbook.xml didn't yield targets
+  if (sheetTargets.length === 0) {
+    const fallbackEntries = Array.from(entries.values())
+      .filter((e) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(e.name))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+    fallbackEntries.forEach((entry, idx) => {
+      sheetTargets.push({ name: `Sheet${idx + 1}`, entry });
+    });
+  }
+
+  if (sheetTargets.length === 0) {
+    throw new Error('No worksheets found inside the .xlsx workbook.');
+  }
+
+  // 4. Parse every worksheet in tab order
+  const sheets: ParsedSheetData[] = [];
+  for (const { name, entry } of sheetTargets) {
+    const sheetXml = await extractZipEntryText(view, bytes, entry);
+    const matrix = parseWorksheetXmlToMatrix(sheetXml, domParser, sharedStrings);
+    sheets.push(matrixToSheetData(matrix, name));
+  }
+
+  const hasAnyData = sheets.some((s) => s.matrix.length >= 2);
+  if (!hasAnyData) {
+    throw new Error('The uploaded workbook must contain at least one sheet with a header row and data.');
+  }
+
+  const primary = sheets[0];
+  return { ...primary, sheets };
 }
 
-function matrixToParsedSpreadsheet(matrix: string[][], sheetName: string): ParsedSpreadsheet {
-  if (matrix.length < 2) {
-    throw new Error('The uploaded file must contain a header row and at least one data row.');
+function matrixToSheetData(matrix: string[][], sheetName: string): ParsedSheetData {
+  if (matrix.length === 0) {
+    return { sheetName, headers: [], rows: [], matrix: [] };
   }
 
   const rawHeaders = matrix[0];

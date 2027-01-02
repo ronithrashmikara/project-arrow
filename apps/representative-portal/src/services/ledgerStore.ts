@@ -38,6 +38,17 @@ function notifyListeners(entries: LedgerEntry[]) {
   listeners.forEach((cb) => cb(entries));
 }
 
+/** True for Confirmed Ledger entries managed by LPG/TTVC ack-based sync engines. */
+export function isLpgTtvcLedgerEntry(entry: LedgerEntry): boolean {
+  return (
+    entry.id.startsWith('lpg-') ||
+    entry.source === 'excel_import' ||
+    entry.details?.managed_sync === 'lpg' ||
+    entry.details?.managed_sync === 'ttvc' ||
+    typeof entry.details?.cylinder_size_kg === 'number'
+  );
+}
+
 /** True for Confirmed Ledger entries managed by Scope 3's explicit ack-based sync engine. */
 export function isScope3LedgerEntry(entry: LedgerEntry): boolean {
   return (
@@ -115,10 +126,13 @@ export function addLedgerEntry(
 }
 
 /** Append multiple entries (e.g. from TTVC Excel import) to the ledger. */
-export function addLedgerEntries(entries: LedgerEntry[]): LedgerEntry[] {
+export function addLedgerEntries(
+  entries: LedgerEntry[],
+  options?: { throwOnStorageError?: boolean },
+): LedgerEntry[] {
   const existing = getLedgerEntries();
   const updated = [...entries, ...existing];
-  saveLedgerEntries(updated);
+  saveLedgerEntries(updated, Boolean(options?.throwOnStorageError));
   return updated;
 }
 
@@ -128,15 +142,19 @@ export function clearLedgerEntries(): void {
 }
 
 /**
- * Mark non-Scope-3 offline-queued manual entries as synced when connectivity returns.
- * Scope 3 entries are explicitly excluded here and may ONLY transition to `synced`
- * via `markScope3LedgerEntrySynced` after a confirmed 2xx backend acknowledgement.
+ * Mark non-Scope-3 and non-LPG/TTVC offline-queued manual entries as synced when connectivity returns.
+ * Scope 3, LPG, and TTVC entries are strictly excluded here and may ONLY transition to `synced`
+ * via server-acknowledged replay (`markScope3LedgerEntrySynced`, `markLpgLedgerEntrySynced`, or `importTtvcRows`).
  */
 export function syncOfflineManualEntries(): number {
   const existing = getLedgerEntries();
   let syncedCount = 0;
   const updated = existing.map((item) => {
-    if (item.syncStatus === 'queued_offline' && !isScope3LedgerEntry(item)) {
+    if (
+      item.syncStatus === 'queued_offline' &&
+      !isScope3LedgerEntry(item) &&
+      !isLpgTtvcLedgerEntry(item)
+    ) {
       syncedCount += 1;
       return { ...item, syncStatus: 'synced' as const };
     }
@@ -146,6 +164,63 @@ export function syncOfflineManualEntries(): number {
     saveLedgerEntries(updated);
   }
   return syncedCount;
+}
+
+/**
+ * Transition a correlated LPG ledger row from `queued_offline` to `synced`
+ * ONLY after a verified 2xx backend acknowledgement. Idempotent and never creates duplicates.
+ */
+export function markLpgLedgerEntrySynced(params: {
+  clientEntryId: string;
+  serverEntryId?: string;
+  syncedAt?: string;
+  evidenceHash?: string;
+  throwOnStorageError?: boolean;
+}): boolean {
+  const { clientEntryId, serverEntryId, syncedAt, evidenceHash, throwOnStorageError } = params;
+  const existing = getLedgerEntries();
+  let matched = false;
+  let mutated = false;
+
+  const updated = existing.map((item) => {
+    if (matched) return item;
+
+    const isMatch =
+      item.id === `lpg-${clientEntryId}` ||
+      item.details?.lpg_client_id === clientEntryId ||
+      (serverEntryId != null &&
+        (item.id === `lpg-${serverEntryId}` || item.details?.server_entry_id === serverEntryId));
+
+    if (!isMatch) return item;
+    matched = true;
+
+    if (
+      item.syncStatus === 'synced' &&
+      (!serverEntryId || item.details?.server_entry_id === serverEntryId)
+    ) {
+      return item;
+    }
+
+    mutated = true;
+    return {
+      ...item,
+      syncStatus: 'synced' as const,
+      timestamp: syncedAt || item.timestamp,
+      evidenceHash: evidenceHash || item.evidenceHash,
+      details: {
+        ...item.details,
+        managed_sync: 'lpg',
+        lpg_client_id: clientEntryId,
+        server_entry_id: serverEntryId ?? item.details?.server_entry_id,
+      },
+    };
+  });
+
+  if (mutated) {
+    saveLedgerEntries(updated, Boolean(throwOnStorageError));
+  }
+
+  return mutated;
 }
 
 /**

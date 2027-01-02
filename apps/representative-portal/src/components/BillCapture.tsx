@@ -12,6 +12,8 @@ import {
   Image as ImageIcon,
   Loader2,
   HardDriveDownload,
+  ArrowRight,
+  Leaf,
 } from 'lucide-react';
 import { DocumentType, DraftExtractionResult, ImageQualityAssessment } from '../types/ocr';
 import { extractBill } from '../services/api';
@@ -33,6 +35,8 @@ interface BillCaptureProps {
   onExtractionStart?: () => void;
   /** Called when OCR extraction finishes (success or failure) to resume health checks. */
   onExtractionEnd?: () => void;
+  /** Optional navigation shortcut to Scope 3 Capture for handwritten/food/shop receipts. */
+  onNavigateToScope3?: () => void;
 }
 
 const DOCUMENT_TYPES: { id: DocumentType; label: string; icon: React.ElementType; sub: string }[] = [
@@ -48,6 +52,7 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
   onQueued,
   onExtractionStart,
   onExtractionEnd,
+  onNavigateToScope3,
 }) => {
   const [selectedType, setSelectedType] = useState<DocumentType>('electricity_bill');
   const [dragActive, setDragActive] = useState<boolean>(false);
@@ -192,6 +197,8 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
   };
 
   const edited = hasActiveTransform(transform);
+  const activeDocumentType =
+    DOCUMENT_TYPES.find((d) => d.id === selectedType) || DOCUMENT_TYPES[0];
 
   return (
     <div className="bg-brand-forest-deep border border-brand-teal-mountain/40 rounded-2xl p-6 shadow-2xl relative overflow-hidden backdrop-blur-sm">
@@ -213,7 +220,7 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
         </div>
 
         {/* Bill Type Selector Chips */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Bill type">
           {DOCUMENT_TYPES.map((type) => {
             const Icon = type.icon;
             const isSelected = selectedType === type.id;
@@ -221,22 +228,44 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
               <button
                 key={type.id}
                 type="button"
+                role="radio"
+                aria-checked={isSelected}
                 onClick={() => setSelectedType(type.id)}
                 className={`flex items-center gap-2 px-3 py-2 rounded-xl text-left transition-all ${
                   isSelected
-                    ? 'bg-brand-teal-atmospheric/90 border border-brand-emerald-electric/60 text-brand-white shadow-glow-emerald/30'
+                    ? 'bg-brand-teal-atmospheric/95 border-2 border-brand-emerald-electric text-brand-white shadow-glow-emerald/40'
                     : 'bg-brand-forest-shadow/60 border border-brand-teal-mountain/30 text-brand-seaglass/70 hover:border-brand-teal-misty hover:text-brand-white'
                 }`}
               >
-                <Icon className={`w-4 h-4 ${isSelected ? 'text-brand-emerald-electric' : 'text-brand-seaglass/60'}`} />
-                <div>
-                  <div className="text-xs font-medium leading-none">{type.label}</div>
+                <Icon className={`w-4 h-4 flex-shrink-0 ${isSelected ? 'text-brand-emerald-electric' : 'text-brand-seaglass/60'}`} />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-xs font-medium leading-none">
+                    <span>{type.label}</span>
+                    {isSelected && (
+                      <CheckCircle2 className="w-3 h-3 text-brand-emerald-electric flex-shrink-0" />
+                    )}
+                  </div>
                   <div className="text-[10px] text-brand-seaglass/50 mt-0.5">{type.sub}</div>
                 </div>
               </button>
             );
           })}
         </div>
+      </div>
+
+      {/* Clear Active Bill Type Indicator */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-brand-midnight/60 border border-brand-teal-mountain/40 text-xs">
+        <div className="flex items-center gap-2 text-brand-seaglass">
+          <span className="text-[11px] uppercase tracking-wider text-brand-seaglass/60 font-semibold">
+            Selected Bill Type:
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-brand-emerald-electric/15 border border-brand-emerald-electric/50 text-brand-emerald-mint font-semibold">
+            {activeDocumentType.label} ({activeDocumentType.sub})
+          </span>
+        </div>
+        <span className="text-[11px] text-brand-seaglass/60">
+          Switch above before scanning if uploading a different utility bill.
+        </span>
       </div>
 
       {/* Upload Zone / Canvas Preview Editor */}
@@ -422,6 +451,27 @@ export const BillCapture: React.FC<BillCaptureProps> = ({
               </div>
             </div>
           </div>
+        )}
+      </div>
+
+      {/* Helpful Routing Hint for Handwritten / Food / Shop Receipts */}
+      <div className="mt-5 pt-4 border-t border-brand-teal-mountain/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 text-brand-seaglass/80">
+          <Leaf className="w-4 h-4 text-brand-emerald-mint flex-shrink-0" />
+          <span>
+            Uploading a handwritten food, market, or shop receipt? Use{' '}
+            <strong className="text-brand-white">Scope 3 Capture</strong> for multi-item batch entry with optional receipt OCR pre-fill.
+          </span>
+        </div>
+        {onNavigateToScope3 && (
+          <button
+            type="button"
+            onClick={onNavigateToScope3}
+            className="self-start sm:self-center inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-forest-shadow hover:bg-brand-teal-atmospheric/80 border border-brand-teal-mountain/60 text-xs font-semibold text-brand-emerald-mint transition-colors whitespace-nowrap"
+          >
+            <span>Open Scope 3 Capture</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         )}
       </div>
     </div>

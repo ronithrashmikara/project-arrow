@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   HardDriveDownload,
   Trash2,
+  Download,
 } from 'lucide-react';
 import { clearLedgerEntries, LedgerEntry, LedgerSource } from '../services/ledgerStore';
 
@@ -20,6 +21,14 @@ const SOURCE_LABELS: Record<LedgerSource, string> = {
   manual_entry: 'Manual Entry',
   excel_import: 'TTVC Import',
 };
+
+function escapeCsvCell(value: unknown): string {
+  const text = value == null ? '' : String(value);
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
 
 export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
   const [search, setSearch] = useState<string>('');
@@ -51,6 +60,57 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
     }
   };
 
+  const handleExportCsv = () => {
+    if (filtered.length === 0) return;
+
+    const headers = [
+      'Timestamp',
+      'Source',
+      'Category',
+      'Scope',
+      'Confirmed Value',
+      'Numeric Value',
+      'Unit',
+      'Period / Date',
+      'Account / Ref',
+      'Submitted By',
+      'Sync Status',
+      'SHA-256 Evidence Hash',
+    ];
+
+    const rows = filtered.map((entry) => [
+      entry.timestamp,
+      SOURCE_LABELS[entry.source] || entry.source,
+      entry.category,
+      entry.scope,
+      entry.summaryValue,
+      entry.numericValue ?? '',
+      entry.unit ?? '',
+      entry.periodOrDate,
+      entry.accountOrRef ?? '',
+      entry.submittedBy,
+      entry.syncStatus === 'synced' ? 'Synced' : 'Queued',
+      entry.evidenceHash,
+    ]);
+
+    const csvLines = [
+      headers.map(escapeCsvCell).join(','),
+      ...rows.map((row) => row.map(escapeCsvCell).join(',')),
+    ];
+    const csvContent = `\uFEFF${csvLines.join('\r\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `confirmed-ledger-history-${dateStamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="bg-brand-forest-deep border border-brand-teal-mountain/40 rounded-2xl p-6 shadow-2xl space-y-5">
       {/* Header */}
@@ -67,13 +127,23 @@ export const LedgerHistory: React.FC<LedgerHistoryProps> = ({ entries }) => {
           </p>
         </div>
 
-        {/* Summary & Clear History Controls */}
+        {/* Summary, Export & Clear History Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-brand-forest-shadow/80 border border-brand-teal-mountain/50 text-xs">
             <FileCheck2 className="w-4 h-4 text-brand-emerald-electric" />
             <span className="text-brand-seaglass">Total Records:</span>
             <span className="font-bold text-brand-white">{entries.length}</span>
           </div>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filtered.length === 0}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-brand-forest-shadow/80 hover:bg-brand-teal-atmospheric border border-brand-teal-mountain/50 hover:border-brand-emerald-electric/60 text-xs font-medium text-brand-seaglass hover:text-brand-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Download className="w-3.5 h-3.5 text-brand-emerald-electric" />
+            <span>Export CSV</span>
+          </button>
 
           {entries.length > 0 && !confirmClear && (
             <button

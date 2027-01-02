@@ -1,10 +1,11 @@
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-const tempDir = mkdtempSync(join(tmpdir(), 'arrow-scope3-tests-'));
+const cacheRoot = resolve('node_modules/.cache');
+mkdirSync(cacheRoot, { recursive: true });
+const tempDir = mkdtempSync(join(cacheRoot, 'arrow-scope3-tests-'));
 const outfile = join(tempDir, 'scope3Service.test.mjs');
 
 try {

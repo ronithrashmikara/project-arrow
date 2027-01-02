@@ -442,6 +442,7 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
                   onQueued={() => setQueueDrawerOpen(true)}
                   onExtractionStart={() => { isExtractingRef.current = true; }}
                   onExtractionEnd={() => { isExtractingRef.current = false; }}
+                  onNavigateToScope3={() => setActiveTab('scope3')}
                 />
               </div>
             )}

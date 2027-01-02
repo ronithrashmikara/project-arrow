@@ -360,6 +360,9 @@ function generateOperationId(category: Scope3EntryCreateInput['category']): stri
   return `s3-${category}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+/** Public alias used by multi-item batch helpers (`scope3ReceiptOcr.ts`). */
+export const generateScope3OperationId = generateOperationId;
+
 function buildPendingLocalEntry(
   input: Scope3EntryCreateInput,
   foodCategories: FoodCategoryItem[],

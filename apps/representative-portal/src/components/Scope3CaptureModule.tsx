@@ -7,8 +7,10 @@ import {
   fetchScope3Entries,
   syncPendingScope3Entries,
 } from '../services/scope3Service';
+import { saveScope3Batch } from '../services/scope3ReceiptOcr';
 import {
   FoodCategoryItem,
+  Scope3BatchSaveResult,
   Scope3Entry,
   Scope3EntryCreateInput,
   STARTER_FOOD_CATEGORIES,
@@ -108,6 +110,18 @@ export const Scope3CaptureModule: React.FC<Scope3CaptureModuleProps> = ({
     return saved;
   };
 
+  const handleSaveBatch = async (
+    items: Scope3EntryCreateInput[],
+  ): Promise<Scope3BatchSaveResult> => {
+    const result = await saveScope3Batch({
+      items,
+      foodCategories,
+      isOnline,
+    });
+    await loadData();
+    return result;
+  };
+
   return (
     <div className="space-y-6">
       {loadError && (
@@ -150,6 +164,7 @@ export const Scope3CaptureModule: React.FC<Scope3CaptureModuleProps> = ({
         foodCategories={foodCategories}
         isOnline={isOnline}
         onSaveEntry={handleSaveEntry}
+        onSaveBatch={handleSaveBatch}
       />
 
       <Scope3HistoryPanel entries={entries} />

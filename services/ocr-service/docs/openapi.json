@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Project Arrow \u2014 Data Capture & Partner API",
-    "description": "**Project Arrow** provides Digital Measurement, Reporting & Verification (MRV) data capture\nand integration APIs for Sri Lankan tourist accommodation properties.\n\n### Core Modules\n- **OCR & Bills (`/api/v1/ocr/*`):** Utility bill extraction (CEB/LECO, NWSDB, LPG/Fuel) with mandatory Human-in-the-Loop (HITL) verification before entering confirmed ledgers.\n- **Water Meters (`/api/v1/water/*`):** Meter registration, monthly dial readings, and dial-rollover consumption calculation (`m\u00b3`).\n- **Scope 3 (`/api/v1/scope3/*`):** Food purchases (30 Sri Lankan hospitality categories), waste haulage, outsourced laundry, and guest transport capture.\n- **LPG & TTVC (`/api/v1/lpg/*`, `/api/v1/ttvc/*`):** LPG cylinder refill entries and row-validated TTVC Excel/CSV workbook imports.\n- **Partner API (`/api/v1/partner/*`):** Read-only cross-module property summaries for external partners and auditors.\n\n### Authentication Model\n- **Partner API (`/api/v1/partner/*`):** Requires an API key passed in the `X-API-Key` HTTP header (configured via `PARTNER_API_KEY`). Missing or invalid keys return `401 Unauthorized`.\n- **Internal Portal APIs (`/api/v1/ocr/*`, `/water/*`, `/scope3/*`, `/lpg/*`, `/ttvc/*`):** Protected by deployment-level gateway/CORS controls for the Representative Portal.\n\n### Response & Validation Conventions\n- Billing periods use ISO-8601 month strings (`YYYY-MM`) or month-start dates (`YYYY-MM-01`).\n- Supporting evidence attachments carry SHA-256 hex digests (`file_hash`) for audit traceability.\n- Domain validation errors return `422 Unprocessable Entity` with descriptive `detail` messages.",
+    "description": "**Project Arrow** provides Digital Measurement, Reporting & Verification (MRV) data capture\nand integration APIs for Sri Lankan tourist accommodation properties.\n\n### Core Modules\n- **OCR & Bills (`/api/v1/ocr/*`):** Utility bill extraction (CEB/LECO, NWSDB, LPG/Fuel) with mandatory Human-in-the-Loop (HITL) verification before entering confirmed ledgers.\n- **Water Meters (`/api/v1/water/*`):** Meter registration, monthly dial readings, and dial-rollover consumption calculation (`m\u00b3`).\n- **Scope 3 (`/api/v1/scope3/*`):** Food purchases (30 Sri Lankan hospitality categories), waste haulage, outsourced laundry, and guest transport capture.\n- **LPG & TTVC (`/api/v1/lpg/*`, `/api/v1/ttvc/*`):** LPG cylinder refill entries and row-validated TTVC Excel/CSV workbook imports.\n- **Partner API (`/api/v1/partner/*`):** Read-only cross-module property summaries for external partners and auditors.\n\n### Authentication Model\n- **Partner API (`/api/v1/partner/*`):** Fail-closed `X-API-Key` authentication configured via `PARTNER_API_KEYS_JSON` or `PARTNER_API_KEY` + `PARTNER_ALLOWED_PROPERTY_IDS`. Unconfigured credentials return `503 Service Unavailable`; missing/invalid keys return `401 Unauthorized`; unauthorized property access returns `403 Forbidden`.\n- **Internal Portal APIs (`/api/v1/ocr/*`, `/water/*`, `/scope3/*`, `/lpg/*`, `/ttvc/*`):** Protected by property-scoped authentication dependencies and deployment-level gateway/CORS controls for the Representative Portal.\n\n### Response & Validation Conventions\n- Billing periods strictly use real calendar dates in `YYYY-MM` or `YYYY-MM-DD` format (invalid dates or formats return `422 Unprocessable Entity`).\n- Supporting evidence attachments carry SHA-256 hex digests (`file_hash`) for audit traceability.\n- Domain validation errors return `422 Unprocessable Entity` with descriptive `detail` messages.",
     "version": "0.1.0"
   },
   "paths": {
@@ -468,7 +468,7 @@
         "tags": [
           "Scope 3"
         ],
-        "summary": "List Scope 3 activity entries",
+        "summary": "List Scope 3 activity entries (scoped to authenticated properties)",
         "operationId": "list_scope3_entries_api_v1_scope3_entries_get",
         "parameters": [
           {
@@ -502,10 +502,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by property ID.",
+              "description": "Optional property ID filter (must be within authenticated memberships).",
               "title": "Property Id"
             },
-            "description": "Filter by property ID."
+            "description": "Optional property ID filter (must be within authenticated memberships)."
           },
           {
             "name": "period",
@@ -557,8 +557,28 @@
         "tags": [
           "Scope 3"
         ],
-        "summary": "Record a Scope 3 activity entry",
+        "summary": "Record a Scope 3 activity entry (scoped to authenticated properties)",
         "operationId": "create_scope3_entry_api_v1_scope3_entries_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional idempotency key matching payload.operation_id for safe retries.",
+              "title": "Idempotency-Key"
+            },
+            "description": "Optional idempotency key matching payload.operation_id for safe retries."
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -599,7 +619,7 @@
           "LPG & TTVC"
         ],
         "summary": "List LPG cylinder refill entries",
-        "description": "List recorded LPG cylinder entries, newest first.",
+        "description": "List recorded LPG cylinder entries scoped to authenticated property memberships.",
         "operationId": "list_lpg_entries_api_v1_lpg_entries_get",
         "parameters": [
           {
@@ -615,10 +635,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by property ID.",
+              "description": "Optional property ID filter (must be within authenticated memberships).",
               "title": "Property Id"
             },
-            "description": "Filter by property ID."
+            "description": "Optional property ID filter (must be within authenticated memberships)."
           },
           {
             "name": "period",
@@ -671,7 +691,7 @@
           "LPG & TTVC"
         ],
         "summary": "Record an LPG cylinder refill entry",
-        "description": "Validate and record a new LPG cylinder refill entry.",
+        "description": "Validate and record a new LPG cylinder refill entry for an authorized property.",
         "operationId": "create_lpg_entry_api_v1_lpg_entries_post",
         "requestBody": {
           "required": true,
@@ -713,7 +733,7 @@
           "LPG & TTVC"
         ],
         "summary": "Validate parsed TTVC workbook rows",
-        "description": "Validate parsed TTVC workbook rows and return valid vs. invalid row breakdown.",
+        "description": "Validate parsed TTVC workbook rows for an authorized property.",
         "operationId": "validate_ttvc_import_api_v1_ttvc_validate_post",
         "requestBody": {
           "content": {
@@ -755,7 +775,7 @@
           "LPG & TTVC"
         ],
         "summary": "Commit validated TTVC workbook rows",
-        "description": "Validate and persist accepted TTVC workbook rows.",
+        "description": "Validate and persist accepted TTVC workbook rows for an authorized property.",
         "operationId": "commit_ttvc_import_api_v1_ttvc_import_post",
         "requestBody": {
           "content": {
@@ -812,6 +832,9 @@
           },
           "401": {
             "description": "Missing or invalid `X-API-Key` header."
+          },
+          "503": {
+            "description": "Partner API credentials are not configured on the server."
           }
         },
         "security": [
@@ -827,7 +850,7 @@
           "Partner API"
         ],
         "summary": "Get aggregated read-only sustainability summary for a property",
-        "description": "Aggregates read-only sustainability capture totals across Water Meters, Scope 3 (food, waste, laundry, guest transport), LPG Cylinder refills, and TTVC Excel imports for a given `property_id`, optionally filtered by billing month (`YYYY-MM`).",
+        "description": "Aggregates read-only sustainability capture totals across Water Meters, Scope 3 (food, waste, laundry, guest transport), LPG Cylinder refills, and TTVC Excel imports for an authorized `property_id`, optionally filtered by a strictly validated billing period (`YYYY-MM` or `YYYY-MM-DD`).",
         "operationId": "get_partner_property_summary_api_v1_partner_properties__property_id__summary_get",
         "security": [
           {
@@ -857,13 +880,13 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional billing month filter in `YYYY-MM` or `YYYY-MM-01` format.",
+              "description": "Optional billing period filter strictly in `YYYY-MM` or `YYYY-MM-DD` format.",
               "examples": [
                 "2026-10"
               ],
               "title": "Period"
             },
-            "description": "Optional billing month filter in `YYYY-MM` or `YYYY-MM-01` format."
+            "description": "Optional billing period filter strictly in `YYYY-MM` or `YYYY-MM-DD` format."
           }
         ],
         "responses": {
@@ -880,15 +903,14 @@
           "401": {
             "description": "Missing or invalid `X-API-Key` header."
           },
+          "503": {
+            "description": "Partner API credentials are not configured on the server."
+          },
+          "403": {
+            "description": "Authenticated partner is not authorized to access the requested property."
+          },
           "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+            "description": "Blank `property_id` or invalid `period` format/calendar date."
           }
         }
       }
@@ -1473,10 +1495,18 @@
       "LpgEntryCreate": {
         "properties": {
           "property_id": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Property Id"
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id",
+            "description": "Target property ID (validated against authenticated membership)."
           },
           "submission_id": {
             "anyOf": [
@@ -1580,7 +1610,6 @@
         },
         "type": "object",
         "required": [
-          "property_id",
           "period",
           "cylinder_size_kg",
           "cylinder_count"
@@ -1819,7 +1848,14 @@
           "ttvc_import_jobs_count": {
             "type": "integer",
             "minimum": 0.0,
-            "title": "Ttvc Import Jobs Count"
+            "title": "Ttvc Import Jobs Count",
+            "description": "Distinct TTVC import jobs contributing rows in the requested period (or all distinct import jobs when no period filter is applied)."
+          },
+          "ttvc_lifetime_import_jobs_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Ttvc Lifetime Import Jobs Count",
+            "description": "Total distinct TTVC import jobs ever recorded for this property."
           }
         },
         "type": "object",
@@ -1829,7 +1865,8 @@
           "total_lpg_weight_kg",
           "total_lpg_cost_lkr",
           "ttvc_imported_rows_count",
-          "ttvc_import_jobs_count"
+          "ttvc_import_jobs_count",
+          "ttvc_lifetime_import_jobs_count"
         ],
         "title": "PartnerLpgTtvcSummary",
         "description": "Aggregated read-only LPG cylinder and TTVC workbook import metrics."
@@ -2051,10 +2088,32 @@
       "Scope3EntryCreate": {
         "properties": {
           "property_id": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Property Id"
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id",
+            "description": "Target property ID (validated against authenticated membership; derived automatically for single-property users when omitted)."
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id",
+            "description": "Optional client-generated idempotency key unique per (property_id, operation_id)."
           },
           "submission_id": {
             "anyOf": [
@@ -2268,7 +2327,6 @@
         },
         "type": "object",
         "required": [
-          "property_id",
           "category",
           "period"
         ],
@@ -2284,6 +2342,17 @@
           "property_id": {
             "type": "string",
             "title": "Property Id"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
           },
           "submission_id": {
             "anyOf": [
@@ -2598,10 +2667,18 @@
       "TtvcImportRequest": {
         "properties": {
           "property_id": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Property Id"
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id",
+            "description": "Target property ID (validated against authenticated membership)."
           },
           "file_name": {
             "type": "string",
@@ -2655,7 +2732,6 @@
         },
         "type": "object",
         "required": [
-          "property_id",
           "file_name"
         ],
         "title": "TtvcImportRequest",
@@ -2887,10 +2963,18 @@
       "TtvcValidateRequest": {
         "properties": {
           "property_id": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Property Id"
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id",
+            "description": "Target property ID (validated against authenticated membership)."
           },
           "file_name": {
             "type": "string",
@@ -2932,7 +3016,6 @@
         },
         "type": "object",
         "required": [
-          "property_id",
           "file_name"
         ],
         "title": "TtvcValidateRequest",

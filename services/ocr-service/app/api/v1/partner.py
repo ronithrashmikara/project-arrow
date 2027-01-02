@@ -1,9 +1,14 @@
-"""Read-only Partner API endpoints protected by X-API-Key authentication."""
+"""Read-only Partner API endpoints protected by fail-closed X-API-Key authentication
+and per-partner property membership authorization.
+"""
 
+from dataclasses import dataclass
+from datetime import date, datetime
 import hmac
+import json
 import os
-from datetime import datetime
-from typing import Annotated, Optional
+import re
+from typing import Annotated, FrozenSet, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Security, status
 from fastapi.security import APIKeyHeader
 
@@ -24,7 +29,12 @@ from app.scope3.repository import Scope3RepositoryProtocol
 from app.water.repository import WaterRepositoryProtocol
 
 PARTNER_SCHEMA_VERSION = "2026.1"
-DEV_FALLBACK_PARTNER_API_KEY = "arrow-partner-dev-key"
+PARTNER_API_KEY_ENV = "PARTNER_API_KEY"
+PARTNER_ID_ENV = "PARTNER_ID"
+PARTNER_ALLOWED_PROPERTY_IDS_ENV = "PARTNER_ALLOWED_PROPERTY_IDS"
+PARTNER_API_KEYS_JSON_ENV = "PARTNER_API_KEYS_JSON"
+
+_STRICT_PERIOD_REGEX = re.compile(r"^(\d{4})-(\d{2})(?:-(\d{2}))?$")
 
 api_key_header = APIKeyHeader(
     name="X-API-Key",
@@ -34,27 +44,183 @@ api_key_header = APIKeyHeader(
 )
 
 
-def _get_expected_partner_api_key() -> str:
-    """Resolve the active partner API key from environment with safe dev/test fallback."""
-    configured = os.getenv("PARTNER_API_KEY", "").strip()
-    return configured if configured else DEV_FALLBACK_PARTNER_API_KEY
+@dataclass(frozen=True)
+class PartnerCredential:
+    """Configured partner API credential bound to an explicit set of allowed properties."""
+
+    partner_id: str
+    api_key: str
+    allowed_property_ids: FrozenSet[str]
 
 
-def verify_partner_api_key(
+@dataclass(frozen=True)
+class PartnerIdentity:
+    """Authenticated partner principal resolved from a verified X-API-Key credential."""
+
+    partner_id: str
+    allowed_property_ids: FrozenSet[str]
+
+    def ensure_property_allowed(self, property_id: str) -> str:
+        """Validate property_id format and enforce partner property membership."""
+        cleaned = property_id.strip()
+        if not cleaned:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="property_id cannot be blank.",
+            )
+        if not self.allowed_property_ids or cleaned not in self.allowed_property_ids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"Partner '{self.partner_id}' is not authorized to access "
+                    f"property '{cleaned}'."
+                ),
+            )
+        return cleaned
+
+
+def _parse_property_ids(raw_values: object) -> FrozenSet[str]:
+    if isinstance(raw_values, str):
+        return frozenset(p.strip() for p in raw_values.split(",") if p.strip())
+    if isinstance(raw_values, (list, tuple, set, frozenset)):
+        return frozenset(
+            str(p).strip() for p in raw_values if isinstance(p, str) and p.strip()
+        )
+    return frozenset()
+
+
+def get_partner_credentials() -> List[PartnerCredential]:
+    """Load configured partner API credentials from environment configuration.
+
+    Supports either:
+    - `PARTNER_API_KEYS_JSON`: JSON array of
+      `{"partner_id": "...", "api_key": "...", "allowed_property_ids": ["..."]}`
+    - `PARTNER_API_KEY` (+ optional `PARTNER_ID` and `PARTNER_ALLOWED_PROPERTY_IDS`)
+
+    Returns an empty list when unconfigured or malformed so callers fail closed.
+    Override this dependency in production (e.g., secret manager / DB) or tests.
+    """
+    credentials: List[PartnerCredential] = []
+
+    raw_json = os.getenv(PARTNER_API_KEYS_JSON_ENV, "").strip()
+    if raw_json:
+        try:
+            parsed = json.loads(raw_json)
+        except json.JSONDecodeError:
+            return []
+        if not isinstance(parsed, list):
+            return []
+        for idx, item in enumerate(parsed):
+            if not isinstance(item, dict):
+                continue
+            api_key = str(item.get("api_key", "")).strip()
+            if not api_key:
+                continue
+            partner_id = str(item.get("partner_id", "")).strip() or f"partner-{idx + 1}"
+            allowed = _parse_property_ids(item.get("allowed_property_ids"))
+            credentials.append(
+                PartnerCredential(
+                    partner_id=partner_id,
+                    api_key=api_key,
+                    allowed_property_ids=allowed,
+                )
+            )
+
+    single_key = os.getenv(PARTNER_API_KEY_ENV, "").strip()
+    if single_key:
+        partner_id = os.getenv(PARTNER_ID_ENV, "").strip() or "configured-partner"
+        allowed = _parse_property_ids(os.getenv(PARTNER_ALLOWED_PROPERTY_IDS_ENV, ""))
+        credentials.append(
+            PartnerCredential(
+                partner_id=partner_id,
+                api_key=single_key,
+                allowed_property_ids=allowed,
+            )
+        )
+
+    return credentials
+
+
+def verify_partner_identity(
     provided_key: Optional[str] = Security(api_key_header),
-) -> str:
-    """Validate the X-API-Key header in constant time."""
-    expected_key = _get_expected_partner_api_key()
-    if not provided_key or not hmac.compare_digest(provided_key.strip(), expected_key):
+    credentials: List[PartnerCredential] = Depends(get_partner_credentials),
+) -> PartnerIdentity:
+    """Authenticate X-API-Key in constant time and resolve PartnerIdentity.
+
+    Fails closed when partner credentials are not configured (HTTP 503) or when
+    the X-API-Key header is missing, blank, or does not match (HTTP 401).
+    """
+    valid_credentials = [c for c in credentials if c.api_key and c.api_key.strip()]
+    if not valid_credentials:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Partner API authentication is not configured.",
+        )
+
+    candidate = provided_key.strip() if provided_key is not None else ""
+    if not candidate:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing X-API-Key header.",
             headers={"WWW-Authenticate": "ApiKey"},
         )
-    return provided_key
+
+    matched: Optional[PartnerCredential] = None
+    for cred in valid_credentials:
+        if hmac.compare_digest(candidate, cred.api_key.strip()) and matched is None:
+            matched = cred
+
+    if matched is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing X-API-Key header.",
+            headers={"WWW-Authenticate": "ApiKey"},
+        )
+
+    return PartnerIdentity(
+        partner_id=matched.partner_id,
+        allowed_property_ids=matched.allowed_property_ids,
+    )
 
 
-PartnerAuthDep = Annotated[str, Depends(verify_partner_api_key)]
+def parse_strict_period(period: Optional[str]) -> Optional[str]:
+    """Strictly validate `period` in `YYYY-MM` or `YYYY-MM-DD` format without truncation.
+
+    Verifies real calendar month/day validity and normalizes to `YYYY-MM`.
+    Rejects blank/whitespace strings, impossible calendar dates, and trailing garbage with HTTP 422.
+    """
+    if period is None:
+        return None
+
+    if not period or period != period.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid period format. Expected real calendar date in 'YYYY-MM' or 'YYYY-MM-DD' format.",
+        )
+
+    match = _STRICT_PERIOD_REGEX.fullmatch(period)
+    if not match:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid period format. Expected real calendar date in 'YYYY-MM' or 'YYYY-MM-DD' format.",
+        )
+
+    year = int(match.group(1))
+    month = int(match.group(2))
+    day = int(match.group(3)) if match.group(3) is not None else 1
+
+    try:
+        validated = date(year, month, day)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid calendar date in period '{period}'.",
+        ) from exc
+
+    return f"{validated.year:04d}-{validated.month:02d}"
+
+
+PartnerAuthDep = Annotated[PartnerIdentity, Depends(verify_partner_identity)]
 WaterRepoDep = Annotated[WaterRepositoryProtocol, Depends(get_water_repository)]
 Scope3RepoDep = Annotated[Scope3RepositoryProtocol, Depends(get_scope3_repository)]
 LpgTtvcRepoDep = Annotated[LpgTtvcRepositoryProtocol, Depends(get_lpg_ttvc_repository)]
@@ -65,6 +231,9 @@ router = APIRouter(
     responses={
         status.HTTP_401_UNAUTHORIZED: {
             "description": "Missing or invalid `X-API-Key` header.",
+        },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "description": "Partner API credentials are not configured on the server.",
         },
     },
 )
@@ -81,7 +250,7 @@ router = APIRouter(
     ),
 )
 async def get_partner_status(
-    _api_key: PartnerAuthDep,
+    _partner: PartnerAuthDep,
 ) -> PartnerStatusResponse:
     return PartnerStatusResponse(
         status="operational",
@@ -101,26 +270,37 @@ async def get_partner_status(
     description=(
         "Aggregates read-only sustainability capture totals across Water Meters, "
         "Scope 3 (food, waste, laundry, guest transport), LPG Cylinder refills, and "
-        "TTVC Excel imports for a given `property_id`, optionally filtered by billing month (`YYYY-MM`)."
+        "TTVC Excel imports for an authorized `property_id`, optionally filtered by a "
+        "strictly validated billing period (`YYYY-MM` or `YYYY-MM-DD`)."
     ),
+    responses={
+        status.HTTP_403_FORBIDDEN: {
+            "description": "Authenticated partner is not authorized to access the requested property.",
+        },
+        status.HTTP_422_UNPROCESSABLE_ENTITY: {
+            "description": "Blank `property_id` or invalid `period` format/calendar date.",
+        },
+    },
 )
 async def get_partner_property_summary(
     property_id: str,
-    _api_key: PartnerAuthDep,
+    partner: PartnerAuthDep,
     water_repo: WaterRepoDep,
     scope3_repo: Scope3RepoDep,
     lpg_ttvc_repo: LpgTtvcRepoDep,
     period: Optional[str] = Query(
         default=None,
-        description="Optional billing month filter in `YYYY-MM` or `YYYY-MM-01` format.",
+        description="Optional billing period filter strictly in `YYYY-MM` or `YYYY-MM-DD` format.",
         examples=["2026-10"],
     ),
 ) -> PartnerPropertySummaryResponse:
-    normalized_period = period.strip()[:7] if period and period.strip() else None
+    # Enforce partner property authorization BEFORE querying any repository
+    authorized_property_id = partner.ensure_property_allowed(property_id)
+    normalized_period = parse_strict_period(period)
 
     # 1. Water Meters aggregation
-    meters = water_repo.list_meters(property_id=property_id)
-    readings = water_repo.list_readings(property_id=property_id)
+    meters = water_repo.list_meters(property_id=authorized_property_id)
+    readings = water_repo.list_readings(property_id=authorized_property_id)
     if normalized_period:
         readings = [r for r in readings if r.period.isoformat().startswith(normalized_period)]
 
@@ -134,7 +314,7 @@ async def get_partner_property_summary(
 
     # 2. Scope 3 aggregation
     scope3_entries = scope3_repo.list_entries(
-        property_id=property_id,
+        property_id=authorized_property_id,
         period=normalized_period,
     )
     counts_by_category = {
@@ -163,14 +343,24 @@ async def get_partner_property_summary(
 
     # 3. LPG & TTVC aggregation
     lpg_entries = lpg_ttvc_repo.list_lpg_entries(
-        property_id=property_id,
+        property_id=authorized_property_id,
         period=normalized_period,
     )
     ttvc_rows = lpg_ttvc_repo.list_imported_ttvc_rows(
-        property_id=property_id,
+        property_id=authorized_property_id,
         period=normalized_period,
     )
-    ttvc_jobs = lpg_ttvc_repo.list_import_jobs(property_id=property_id)
+    all_ttvc_jobs = lpg_ttvc_repo.list_import_jobs(property_id=authorized_property_id)
+    lifetime_job_ids = {job.import_job_id for job in all_ttvc_jobs}
+
+    if normalized_period:
+        period_job_ids = {
+            job.import_job_id
+            for job in all_ttvc_jobs
+            if any(row.period == normalized_period for row in job.imported_rows)
+        }
+    else:
+        period_job_ids = lifetime_job_ids
 
     lpg_ttvc_summary = PartnerLpgTtvcSummary(
         lpg_entries_count=len(lpg_entries),
@@ -178,7 +368,8 @@ async def get_partner_property_summary(
         total_lpg_weight_kg=round(sum(e.total_weight_kg for e in lpg_entries), 4),
         total_lpg_cost_lkr=round(sum(e.cost_lkr or 0.0 for e in lpg_entries), 2),
         ttvc_imported_rows_count=len(ttvc_rows),
-        ttvc_import_jobs_count=len(ttvc_jobs),
+        ttvc_import_jobs_count=len(period_job_ids),
+        ttvc_lifetime_import_jobs_count=len(lifetime_job_ids),
     )
 
     total_records = (
@@ -189,7 +380,7 @@ async def get_partner_property_summary(
     )
 
     return PartnerPropertySummaryResponse(
-        property_id=property_id,
+        property_id=authorized_property_id,
         period=normalized_period,
         schema_version=PARTNER_SCHEMA_VERSION,
         total_records_count=total_records,

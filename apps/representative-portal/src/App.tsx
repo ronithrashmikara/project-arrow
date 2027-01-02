@@ -28,6 +28,11 @@ import {
   subscribeToLedger,
   syncOfflineManualEntries,
 } from './services/ledgerStore';
+import { syncPendingScope3Entries } from './services/scope3Service';
+import {
+  syncPendingLpgEntries,
+  syncPendingTtvcImports,
+} from './services/lpgTtvcService';
 import {
   clearActiveReview,
   completeActiveDraft,
@@ -106,6 +111,9 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
       try {
         await syncQueue(handleSyncedBillDraft, { forceRetryExhausted });
         syncOfflineManualEntries();
+        await syncPendingScope3Entries({ isOnline: true });
+        await syncPendingLpgEntries({ isOnline: true });
+        await syncPendingTtvcImports({ isOnline: true });
       } catch {
         // Errors are recorded per queued item in IndexedDB
       } finally {
@@ -164,10 +172,13 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
     return unsubscribe;
   }, []);
 
-  // Flush non-OCR offline manual entries whenever connectivity returns
+  // Flush offline manual, Scope 3, LPG, and TTVC entries whenever connectivity returns
   useEffect(() => {
     if (isOnline) {
       syncOfflineManualEntries();
+      void syncPendingScope3Entries({ isOnline: true });
+      void syncPendingLpgEntries({ isOnline: true });
+      void syncPendingTtvcImports({ isOnline: true });
     }
   }, [isOnline]);
 

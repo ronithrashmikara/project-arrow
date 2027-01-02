@@ -80,15 +80,30 @@ export interface HumanConfirmationResponse {
   message: string;
 }
 
+export type QueuedBillStatus = 'queued' | 'pending' | 'syncing' | 'synced' | 'failed';
+
 export interface QueuedBill {
   id: string;
+  /** Stable idempotency key generated once at enqueue time and sent on every retry attempt. */
+  idempotencyKey?: string;
   blob: Blob;
   previewUrl?: string;
   fileName: string;
   fileSize: number;
   documentType: DocumentType;
   capturedAt: string;
-  status: 'pending' | 'syncing' | 'synced' | 'failed';
+  status: QueuedBillStatus;
+  retryCount: number;
+  maxRetries?: number;
+  lastError?: string;
   error?: string;
+  lastAttemptAt?: string;
+  nextRetryAt?: string;
+  /** Identifier of the tab/worker that currently owns the sync lease. */
+  leaseOwner?: string;
+  /** Unique token for the active lease claim; checked before finalizing state updates. */
+  leaseToken?: string;
+  /** ISO-8601 expiration timestamp for an in-flight `syncing` lease. */
+  leaseExpiresAt?: string;
   extractedDraft?: DraftExtractionResult;
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Header } from './components/Header';
 import { BillCapture } from './components/BillCapture';
 import { OCRReviewCard } from './components/OCRReviewCard';
@@ -16,9 +16,11 @@ import {
 } from './types/ocr';
 import { checkBackendHealth } from './services/api';
 import {
+  createQueueRetryScheduler,
   subscribeToQueue,
   syncQueue,
 } from './services/offlineQueue';
+import { subscribeToServiceWorkerSync } from './services/swRegistration';
 import {
   addLedgerEntry,
   buildOcrLedgerEntry,
@@ -32,6 +34,17 @@ import {
   syncPendingTtvcImports,
 } from './services/lpgTtvcService';
 import {
+  clearActiveReview,
+  completeActiveDraft,
+  createInitialReviewWorkflowState,
+  dismissBacklogDraft,
+  enqueueSyncedDraft,
+  openDraftForReview,
+  openNextBacklogDraft,
+  ReviewWorkflowState,
+} from './components/ocr/reviewBacklogState';
+import {
+  ArrowRight,
   Camera,
   CheckCircle2,
   ClipboardEdit,
@@ -39,8 +52,10 @@ import {
   FileSpreadsheet,
   Flame,
   History,
+  Inbox,
   Leaf,
   PlusCircle,
+  X,
 } from 'lucide-react';
 
 type ActiveTab = 'ocr' | 'water' | 'scope3' | 'lpg' | 'manual' | 'excel' | 'ledger';
@@ -55,10 +70,12 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
   const [queue, setQueue] = useState<QueuedBill[]>([]);
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
   const [queueDrawerOpen, setQueueDrawerOpen] = useState<boolean>(false);
-  const [activeDraft, setActiveDraft] = useState<DraftExtractionResult | null>(null);
-  const [activePreviewUrl, setActivePreviewUrl] = useState<string>('');
-  const [confirmedResult, setConfirmedResult] = useState<HumanConfirmationResponse | null>(null);
+  const [reviewState, setReviewState] = useState<ReviewWorkflowState>(
+    createInitialReviewWorkflowState,
+  );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+
+  const { activeDraft, activePreviewUrl, reviewBacklog, confirmedResult } = reviewState;
 
   /**
    * When OCR extraction is in progress, inference can take 30-90s on CPU.
@@ -66,6 +83,49 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
    * from flickering to "Offline".
    */
   const isExtractingRef = useRef<boolean>(false);
+  const isSyncingRef = useRef<boolean>(false);
+
+  const handleSyncedBillDraft = useCallback(
+    (bill: QueuedBill, draft: DraftExtractionResult) => {
+      // Functional state update avoids stale closures and preserves any activeDraft under review
+      setReviewState((prev) =>
+        enqueueSyncedDraft(prev, {
+          draft,
+          previewUrl: bill.previewUrl || '',
+          fileName: bill.fileName,
+          queuedBillId: bill.id,
+          receivedAt: new Date().toISOString(),
+        }),
+      );
+    },
+    [],
+  );
+
+  const handleSync = useCallback(
+    async (forceRetryExhausted: boolean = true) => {
+      if (!navigator.onLine && !isOnline) return;
+      if (isSyncingRef.current) return;
+
+      isSyncingRef.current = true;
+      setIsSyncing(true);
+      try {
+        await syncQueue(handleSyncedBillDraft, { forceRetryExhausted });
+        syncOfflineManualEntries();
+        await syncPendingScope3Entries({ isOnline: true });
+        await syncPendingLpgEntries({ isOnline: true });
+        await syncPendingTtvcImports({ isOnline: true });
+      } catch {
+        // Errors are recorded per queued item in IndexedDB
+      } finally {
+        isSyncingRef.current = false;
+        setIsSyncing(false);
+      }
+    },
+    [isOnline, handleSyncedBillDraft],
+  );
+
+  const handleSyncRef = useRef(handleSync);
+  handleSyncRef.current = handleSync;
 
   // Monitor Network Connectivity & Backend Liveness
   useEffect(() => {
@@ -96,7 +156,7 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
     };
   }, []);
 
-  // Subscribe to IndexedDB Queue updates
+  // Subscribe to IndexedDB Queue updates (hydrates immediately on startup for missed wake-ups)
   useEffect(() => {
     const unsubscribe = subscribeToQueue((items) => {
       setQueue(items);
@@ -112,42 +172,41 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
     return unsubscribe;
   }, []);
 
-  // Automatic Background Sync when network returns online
+  // Flush offline manual, Scope 3, LPG, and TTVC entries whenever connectivity returns
   useEffect(() => {
     if (isOnline) {
       syncOfflineManualEntries();
       void syncPendingScope3Entries({ isOnline: true });
       void syncPendingLpgEntries({ isOnline: true });
       void syncPendingTtvcImports({ isOnline: true });
-      const pending = queue.filter((b) => b.status === 'pending' || b.status === 'failed');
-      if (pending.length > 0 && !isSyncing) {
-        handleSync();
-      }
     }
   }, [isOnline]);
 
-  const handleSync = async () => {
-    setIsSyncing(true);
-    try {
-      await syncQueue((bill, draft) => {
-        if (!activeDraft && !confirmedResult) {
-          setActiveDraft(draft);
-          setActivePreviewUrl(bill.previewUrl || '');
-          setActiveTab('ocr');
-        }
-      });
-      syncOfflineManualEntries();
-      await syncPendingScope3Entries({ isOnline: true });
-      await syncPendingLpgEntries({ isOnline: true });
-      await syncPendingTtvcImports({ isOnline: true });
-    } catch {}
-    setIsSyncing(false);
-  };
+  // Startup recovery + future `nextRetryAt` / lease-expiry timer scheduling (runs without needing a new `online` event)
+  useEffect(() => {
+    const scheduler = createQueueRetryScheduler({
+      onTriggerSync: () => {
+        void handleSyncRef.current(false);
+      },
+    });
+    scheduler.evaluate(queue, isOnline, isSyncing);
+    return () => {
+      scheduler.cancel();
+    };
+  }, [queue, isOnline, isSyncing]);
+
+  // Listen for Service Worker Background Sync wake-up messages
+  useEffect(() => {
+    const unsubscribe = subscribeToServiceWorkerSync(() => {
+      if (navigator.onLine && !isSyncingRef.current) {
+        void handleSyncRef.current(false);
+      }
+    });
+    return unsubscribe;
+  }, []);
 
   const handleDraftReady = (draft: DraftExtractionResult, preview: string) => {
-    setActiveDraft(draft);
-    setActivePreviewUrl(preview);
-    setConfirmedResult(null);
+    setReviewState((prev) => openDraftForReview(prev, draft, preview));
     setActiveTab('ocr');
   };
 
@@ -162,18 +221,29 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
       });
       addLedgerEntry(ledgerEntry);
     }
-    setConfirmedResult(response);
-    setActiveDraft(null);
+    setReviewState((prev) => completeActiveDraft(prev, response));
   };
 
   const startNewCapture = () => {
-    setActiveDraft(null);
-    setActivePreviewUrl('');
-    setConfirmedResult(null);
+    setReviewState((prev) => clearActiveReview(prev));
+  };
+
+  const handleOpenNextBacklog = () => {
+    setReviewState((prev) => openNextBacklogDraft(prev));
+    setActiveTab('ocr');
+  };
+
+  const handleDismissBacklog = (documentId: string) => {
+    setReviewState((prev) => dismissBacklogDraft(prev, documentId));
   };
 
   const navTabs: { id: ActiveTab; label: string; icon: React.ElementType; badge?: number }[] = [
-    { id: 'ocr', label: 'Bill Scan & OCR', icon: Camera },
+    {
+      id: 'ocr',
+      label: 'Bill Scan & OCR',
+      icon: Camera,
+      badge: reviewBacklog.length > 0 ? reviewBacklog.length : undefined,
+    },
     { id: 'water', label: 'Water Meters', icon: Droplets },
     { id: 'scope3', label: 'Scope 3 Capture', icon: Leaf },
     { id: 'lpg', label: 'LPG Cylinders', icon: Flame },
@@ -189,7 +259,7 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
         isOnline={isOnline}
         queue={queue}
         onOpenQueue={() => setQueueDrawerOpen(true)}
-        onSync={handleSync}
+        onSync={() => handleSync(true)}
         isSyncing={isSyncing}
       />
 
@@ -233,6 +303,55 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-8 space-y-8">
         {activeTab === 'ocr' && (
           <>
+            {/* Synced Review Backlog Banner (surfaces additional synced drafts without replacing activeDraft) */}
+            {reviewBacklog.length > 0 && (
+              <div className="p-4 rounded-2xl bg-brand-forest-shadow/85 border border-brand-emerald-fresh/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-bold text-brand-emerald-mint">
+                    <Inbox className="w-4 h-4 text-brand-emerald-electric" />
+                    <span>
+                      Review Backlog: {reviewBacklog.length} synced{' '}
+                      {reviewBacklog.length === 1 ? 'bill' : 'bills'} ready for verification
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {reviewBacklog.map((item) => (
+                      <span
+                        key={item.draft.document_id}
+                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-brand-midnight/80 border border-brand-teal-mountain/60 text-[11px] text-brand-seaglass"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleDraftReady(item.draft, item.previewUrl)}
+                          className="hover:text-brand-emerald-electric transition-colors font-medium"
+                          title={`Open ${item.fileName || item.draft.document_id} for review`}
+                        >
+                          {item.fileName || item.draft.document_type.replace(/_/g, ' ')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDismissBacklog(item.draft.document_id)}
+                          className="p-0.5 text-brand-seaglass/50 hover:text-brand-gold-sunset transition-colors"
+                          aria-label={`Dismiss ${item.fileName || item.draft.document_id} from review backlog`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleOpenNextBacklog}
+                  className="self-start sm:self-center inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-emerald-electric text-brand-midnight text-xs font-bold hover:bg-brand-emerald-fresh transition-colors whitespace-nowrap"
+                >
+                  <span>{activeDraft ? 'Switch to Next Bill' : 'Review Next Bill'}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {activeDraft ? (
               <div className="space-y-4 animate-in fade-in duration-300">
                 <button
@@ -286,9 +405,22 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center gap-3">
+                  {reviewBacklog.length > 0 && (
+                    <button
+                      onClick={handleOpenNextBacklog}
+                      className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-emerald-electric text-brand-midnight text-xs font-bold tracking-wide hover:bg-brand-emerald-fresh transition-all shadow-glow-emerald"
+                    >
+                      <ArrowRight className="w-4 h-4" />
+                      <span>Review Next Synced Bill ({reviewBacklog.length})</span>
+                    </button>
+                  )}
                   <button
                     onClick={startNewCapture}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-emerald-electric text-brand-midnight text-xs font-bold tracking-wide hover:bg-brand-emerald-fresh transition-all shadow-glow-emerald"
+                    className={`inline-flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-bold tracking-wide transition-all ${
+                      reviewBacklog.length > 0
+                        ? 'bg-brand-forest-shadow border border-brand-teal-mountain/60 text-brand-white hover:border-brand-emerald-fresh'
+                        : 'bg-brand-emerald-electric text-brand-midnight hover:bg-brand-emerald-fresh shadow-glow-emerald'
+                    }`}
                   >
                     <PlusCircle className="w-4 h-4" />
                     <span>Capture Another Bill</span>
@@ -360,6 +492,7 @@ export const App: React.FC<AppProps> = ({ authenticatedReviewerId }) => {
         queue={queue}
         isOnline={isOnline}
         onSelectDraft={handleDraftReady}
+        onBillSynced={handleSyncedBillDraft}
       />
     </div>
   );

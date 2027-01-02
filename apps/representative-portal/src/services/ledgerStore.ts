@@ -21,10 +21,30 @@ export interface LedgerEntry {
 
 const LEDGER_STORAGE_KEY = 'project_arrow_confirmed_ledger_v1';
 
+/** Typed storage error surfaced when ledger persistence fails (e.g., QuotaExceededError). */
+export class LedgerStorageError extends Error {
+  readonly cause?: unknown;
+
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    this.name = 'LedgerStorageError';
+    this.cause = cause;
+  }
+}
+
 const listeners = new Set<(entries: LedgerEntry[]) => void>();
 
 function notifyListeners(entries: LedgerEntry[]) {
   listeners.forEach((cb) => cb(entries));
+}
+
+/** True for Confirmed Ledger entries managed by Scope 3's explicit ack-based sync engine. */
+export function isScope3LedgerEntry(entry: LedgerEntry): boolean {
+  return (
+    entry.id.startsWith('scope3-') ||
+    Boolean(entry.details && typeof entry.details.scope3_category === 'string') ||
+    entry.details?.managed_sync === 'scope3'
+  );
 }
 
 /** Read all confirmed ledger entries from localStorage (newest first). */
@@ -39,11 +59,17 @@ export function getLedgerEntries(): LedgerEntry[] {
   }
 }
 
-function saveLedgerEntries(entries: LedgerEntry[]) {
+function saveLedgerEntries(entries: LedgerEntry[], throwOnStorageError = false): void {
   try {
     localStorage.setItem(LEDGER_STORAGE_KEY, JSON.stringify(entries));
-  } catch {
-    // Ignore storage quota errors gracefully
+  } catch (err: unknown) {
+    if (throwOnStorageError) {
+      throw new LedgerStorageError(
+        'Unable to persist Confirmed Ledger entry to local browser storage (storage quota may be exceeded).',
+        err,
+      );
+    }
+    return;
   }
   notifyListeners(entries);
 }
@@ -78,10 +104,13 @@ export async function computeSha256(input: string | ArrayBuffer): Promise<string
 }
 
 /** Append a single confirmed entry to the ledger. */
-export function addLedgerEntry(entry: LedgerEntry): LedgerEntry[] {
+export function addLedgerEntry(
+  entry: LedgerEntry,
+  options?: { throwOnStorageError?: boolean },
+): LedgerEntry[] {
   const existing = getLedgerEntries();
   const updated = [entry, ...existing];
-  saveLedgerEntries(updated);
+  saveLedgerEntries(updated, Boolean(options?.throwOnStorageError));
   return updated;
 }
 
@@ -98,12 +127,16 @@ export function clearLedgerEntries(): void {
   saveLedgerEntries([]);
 }
 
-/** Mark any offline-queued manual entries as synced when connectivity returns. */
+/**
+ * Mark non-Scope-3 offline-queued manual entries as synced when connectivity returns.
+ * Scope 3 entries are explicitly excluded here and may ONLY transition to `synced`
+ * via `markScope3LedgerEntrySynced` after a confirmed 2xx backend acknowledgement.
+ */
 export function syncOfflineManualEntries(): number {
   const existing = getLedgerEntries();
   let syncedCount = 0;
   const updated = existing.map((item) => {
-    if (item.syncStatus === 'queued_offline') {
+    if (item.syncStatus === 'queued_offline' && !isScope3LedgerEntry(item)) {
       syncedCount += 1;
       return { ...item, syncStatus: 'synced' as const };
     }
@@ -113,6 +146,63 @@ export function syncOfflineManualEntries(): number {
     saveLedgerEntries(updated);
   }
   return syncedCount;
+}
+
+/**
+ * Transition a correlated Scope 3 ledger row from `queued_offline` to `synced`
+ * ONLY after a verified 2xx backend acknowledgement. Idempotent and never creates duplicates.
+ */
+export function markScope3LedgerEntrySynced(params: {
+  clientEntryId: string;
+  serverEntryId?: string;
+  syncedAt?: string;
+  evidenceHash?: string;
+  throwOnStorageError?: boolean;
+}): boolean {
+  const { clientEntryId, serverEntryId, syncedAt, evidenceHash, throwOnStorageError } = params;
+  const existing = getLedgerEntries();
+  let matched = false;
+  let mutated = false;
+
+  const updated = existing.map((item) => {
+    if (matched) return item;
+
+    const isMatch =
+      item.id === `scope3-${clientEntryId}` ||
+      item.details?.scope3_client_id === clientEntryId ||
+      (serverEntryId != null &&
+        (item.id === `scope3-${serverEntryId}` || item.details?.server_entry_id === serverEntryId));
+
+    if (!isMatch) return item;
+    matched = true;
+
+    if (
+      item.syncStatus === 'synced' &&
+      (!serverEntryId || item.details?.server_entry_id === serverEntryId)
+    ) {
+      return item;
+    }
+
+    mutated = true;
+    return {
+      ...item,
+      syncStatus: 'synced' as const,
+      timestamp: syncedAt || item.timestamp,
+      evidenceHash: evidenceHash || item.evidenceHash,
+      details: {
+        ...item.details,
+        managed_sync: 'scope3',
+        scope3_client_id: clientEntryId,
+        server_entry_id: serverEntryId ?? item.details?.server_entry_id,
+      },
+    };
+  });
+
+  if (mutated) {
+    saveLedgerEntries(updated, Boolean(throwOnStorageError));
+  }
+
+  return mutated;
 }
 
 /** Helper to derive GHG scope and primary metric from an OCR confirmed bill. */

@@ -7,6 +7,7 @@ import { ManualEntryForm } from './components/ManualEntryForm';
 import { ExcelImport } from './components/ExcelImport';
 import { LedgerHistory } from './components/LedgerHistory';
 import { WaterMetersModule } from './components/WaterMetersModule';
+import { Scope3CaptureModule } from './components/Scope3CaptureModule';
 import {
   DraftExtractionResult,
   HumanConfirmationResponse,
@@ -24,6 +25,7 @@ import {
   subscribeToLedger,
   syncOfflineManualEntries,
 } from './services/ledgerStore';
+import { syncPendingScope3Entries } from './services/scope3Service';
 import {
   Camera,
   CheckCircle2,
@@ -31,10 +33,11 @@ import {
   Droplets,
   FileSpreadsheet,
   History,
+  Leaf,
   PlusCircle,
 } from 'lucide-react';
 
-type ActiveTab = 'ocr' | 'water' | 'manual' | 'excel' | 'ledger';
+type ActiveTab = 'ocr' | 'water' | 'scope3' | 'manual' | 'excel' | 'ledger';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('ocr');
@@ -103,6 +106,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (isOnline) {
       syncOfflineManualEntries();
+      void syncPendingScope3Entries({ isOnline: true });
       const pending = queue.filter((b) => b.status === 'pending' || b.status === 'failed');
       if (pending.length > 0 && !isSyncing) {
         handleSync();
@@ -121,6 +125,7 @@ export const App: React.FC = () => {
         }
       });
       syncOfflineManualEntries();
+      await syncPendingScope3Entries({ isOnline: true });
     } catch {}
     setIsSyncing(false);
   };
@@ -156,6 +161,7 @@ export const App: React.FC = () => {
   const navTabs: { id: ActiveTab; label: string; icon: React.ElementType; badge?: number }[] = [
     { id: 'ocr', label: 'Bill Scan & OCR', icon: Camera },
     { id: 'water', label: 'Water Meters', icon: Droplets },
+    { id: 'scope3', label: 'Scope 3 Capture', icon: Leaf },
     { id: 'manual', label: 'Manual & Scope 3 Entry', icon: ClipboardEdit },
     { id: 'excel', label: 'TTVC Excel Import', icon: FileSpreadsheet },
     { id: 'ledger', label: 'Confirmed Ledger History', icon: History, badge: ledgerEntries.length },
@@ -296,6 +302,12 @@ export const App: React.FC = () => {
         {activeTab === 'water' && (
           <div className="animate-in fade-in duration-200">
             <WaterMetersModule isOnline={isOnline} />
+          </div>
+        )}
+
+        {activeTab === 'scope3' && (
+          <div className="animate-in fade-in duration-200">
+            <Scope3CaptureModule isOnline={isOnline} />
           </div>
         )}
 
